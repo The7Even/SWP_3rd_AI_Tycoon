@@ -7,7 +7,7 @@
       "col": 2,
       "name": "버퍼 최적화",
       "type": "common",
-      "cost": 1,
+      "cost": 2,
       "req": [],
       "desc": "[튜토리얼] 버퍼링이 제거되어 입력 지연 200ms → 150ms 완화",
       "effects": {
@@ -43,9 +43,9 @@
       "req": [
         "tut_buffer"
       ],
-      "desc": "[튜토리얼] 기본 개발 PC 세팅, 명령어당 토큰 +1 (2 Tk/Cmd)",
+      "desc": "[튜토리얼] 기본 개발 PC 세팅, 명령어당 토큰 +2 (2 Tk/Cmd)",
       "effects": {
-        "cmd_add": 1,
+        "cmd_add": 2,
         "bench_add": 40,
         "spec_cpu": "Intel i5-12400F (로컬 테스트용)",
         "spec_ram": "DDR4 16GB",
@@ -64,7 +64,7 @@
         "tut_act_key",
         "tut_pas_pc"
       ],
-      "desc": "[Chap 1 시작] 튜토리얼 완료, 명령어당 토큰 +1.5 (3.5 Tk/Cmd)",
+      "desc": "[Chap 1 시작] 튜토리얼 완료, 명령어당 토큰 +1.5",
       "effects": {
         "cmd_add": 1.5,
         "bench_add": 100
@@ -1124,7 +1124,7 @@
       "req": [
         "ch7_mid"
       ],
-      "desc": "[소프트웨어/액티브] 명령어당 토큰 2.2배 증가",
+      "desc": "[소프트웨어/액티브] 명령어당 토큰 효율 120% 증가",
       "effects": {
         "cmd_mul": 2.2,
         "bench_add": 1800000
@@ -1160,7 +1160,7 @@
         "ch7_sw_meta",
         "ch7_hw_quantum"
       ],
-      "desc": "[중립] 초당 토큰 2.0배 증가",
+      "desc": "[중립] 초당 토큰 효율 100% 증가",
       "effects": {
         "sec_mul": 2.0,
         "bench_add": 2000000
