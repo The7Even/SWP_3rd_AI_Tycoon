@@ -3,7 +3,7 @@ import time
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QWidget, QFrame, QStackedWidget,
-    QTextEdit, QMessageBox, QFileDialog, QApplication, QProgressBar
+    QTextEdit, QMessageBox, QFileDialog, QApplication, QProgressBar, QSlider
 )
 from PyQt6.QtCore import Qt, QPropertyAnimation, QPoint, QEasingCurve, QTimer
 from core.save_preview import get_save_slot_preview
@@ -119,10 +119,11 @@ class NewsCardWidget(QFrame):
 class NewsDialog(QDialog):
     """다크 확장 팝업창 (최근 뉴스 / AI 활동 / 도감 & 엔딩 기록 / 설정 4단 탭 지원)"""
 
-    def __init__(self, game_state, save_manager, parent=None):
+    def __init__(self, game_state, save_manager, parent=None, sound_manager=None):
         super().__init__(parent)
         self.game_state = game_state
         self.save_manager = save_manager
+        self.sound_manager = sound_manager
         self.setWindowTitle("AI 키우기 - 뉴스 / 도감 / 설정")
         apply_dark_titlebar(self, "#161b22")
         self.resize(820, 620)
@@ -136,9 +137,20 @@ class NewsDialog(QDialog):
 
         self._auto_open_guard_until = 0.0
         self._top_card_anim: QPropertyAnimation | None = None
+        self._activity_cards: list[dict] = []
+        self._last_dex_sig: tuple | None = None
+        self._live_refresh_pending: bool = False
+
+        self._live_refresh_timer = QTimer(self)
+        self._live_refresh_timer.setSingleShot(True)
+        self._live_refresh_timer.timeout.connect(self._flush_live_refresh)
 
         self._init_ui()
         self._connect_signals()
+        self.refresh_all()
+
+    def showEvent(self, event):
+        super().showEvent(event)
         self.refresh_all()
 
     def keyPressEvent(self, event):
@@ -329,6 +341,71 @@ class NewsDialog(QDialog):
             QPushButton:hover { background-color: #30363d; border-color: #8b949e; }
         """
 
+        # 0. 오디오 및 효과음(SFX) 설정
+        sec_audio = QFrame()
+        sec_audio.setStyleSheet(card_style)
+        audio_layout = QVBoxLayout(sec_audio)
+        audio_layout.setSpacing(10)
+
+        lbl_audio_title = QLabel("0. 오디오 및 합성 효과음(SFX) 설정")
+        lbl_audio_title.setStyleSheet(
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none;"
+        )
+        audio_layout.addWidget(lbl_audio_title)
+
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(10)
+
+        self.btn_mute_toggle = QPushButton("🔊 음소거 해제됨")
+        self.btn_mute_toggle.setFixedWidth(130)
+        self.btn_mute_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mute_toggle.clicked.connect(self._on_toggle_mute)
+
+        self.slider_volume = QSlider(Qt.Orientation.Horizontal)
+        self.slider_volume.setRange(0, 100)
+        self.slider_volume.setValue(65)
+        self.slider_volume.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slider_volume.setStyleSheet("""
+            QSlider::groove:horizontal {
+                background: #21262d;
+                height: 6px;
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: #388bfd;
+                height: 6px;
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #79c0ff;
+                border: 1px solid #1f6feb;
+                width: 14px;
+                height: 14px;
+                margin: -4px 0;
+                border-radius: 7px;
+            }
+        """)
+        self.slider_volume.valueChanged.connect(self._on_volume_changed)
+
+        self.lbl_volume_pct = QLabel("65%")
+        self.lbl_volume_pct.setFixedWidth(44)
+        self.lbl_volume_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_volume_pct.setStyleSheet(
+            "background-color: transparent; font-family: 'Consolas', monospace; font-size: 12px; font-weight: bold; color: #79c0ff; border: none;"
+        )
+
+        btn_test_sfx = QPushButton("테스트 재생")
+        btn_test_sfx.setStyleSheet(btn_normal_style)
+        btn_test_sfx.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_test_sfx.clicked.connect(self._on_test_sfx)
+
+        audio_row.addWidget(self.btn_mute_toggle)
+        audio_row.addWidget(self.slider_volume, stretch=1)
+        audio_row.addWidget(self.lbl_volume_pct)
+        audio_row.addWidget(btn_test_sfx)
+        audio_layout.addLayout(audio_row)
+        layout.addWidget(sec_audio)
+
         # 1. 자동 저장 및 백업 관리
         sec_auto = QFrame()
         sec_auto.setStyleSheet(card_style)
@@ -361,7 +438,7 @@ class NewsDialog(QDialog):
         auto_layout.addLayout(auto_btn_row)
         layout.addWidget(sec_auto)
 
-        # 2. 분기 저장 슬롯 (다크 진행도 미리보기 카드)
+        # 2. 분기 저장 슬롯
         sec_branch = QFrame()
         sec_branch.setStyleSheet(card_style)
         branch_layout = QVBoxLayout(sec_branch)
@@ -549,6 +626,23 @@ class NewsDialog(QDialog):
 
         return container
 
+    def _on_toggle_mute(self):
+        if self.sound_manager is None:
+            return
+        self.sound_manager.set_muted(not self.sound_manager.muted)
+        self.refresh_settings()
+        if not self.sound_manager.muted:
+            self.sound_manager.play("cmd_done")
+
+    def _on_volume_changed(self, value: int):
+        self.lbl_volume_pct.setText(f"{value}%")
+        if self.sound_manager is not None:
+            self.sound_manager.set_volume(value / 100.0)
+
+    def _on_test_sfx(self):
+        if self.sound_manager is not None:
+            self.sound_manager.play("harvest_sync")
+
     def _get_branch_save_path(self, slot: int) -> str:
         if hasattr(self.save_manager, "get_branch_path"):
             return self.save_manager.get_branch_path(slot)
@@ -612,6 +706,7 @@ class NewsDialog(QDialog):
                 parent_win = self.parent()
                 if parent_win and hasattr(parent_win, "console_widget") and not self.game_state.is_ending_locked:
                     parent_win.console_widget.start_boot_sequence()
+                self._last_dex_sig = None
                 self.refresh_all()
                 QMessageBox.information(self, "분기 복원 완료", f"슬롯 {slot} 시점으로 성공적으로 복원되었습니다.")
             else:
@@ -634,6 +729,7 @@ class NewsDialog(QDialog):
             parent_win = self.parent()
             if parent_win and hasattr(parent_win, "console_widget") and not self.game_state.is_ending_locked:
                 parent_win.console_widget.start_boot_sequence()
+            self._last_dex_sig = None
             self.refresh_all()
             QMessageBox.information(self, "복원 완료", "Base64 코드로부터 게임 데이터를 성공적으로 불러왔습니다.")
         else:
@@ -657,16 +753,40 @@ class NewsDialog(QDialog):
                     parent_win.news_timer.start(45000)
                 if hasattr(parent_win, "_sync_bottom_right_panel"):
                     parent_win._sync_bottom_right_panel(force=True)
+            self._last_dex_sig = None
             self.refresh_all()
             QMessageBox.information(self, "초기화 완료", "모든 진행 데이터가 초기화되었습니다.")
 
     def _connect_signals(self):
         self.game_state.news_added.connect(self._on_news_updated_in_dialog)
-        self.game_state.state_changed.connect(self.refresh_activities_and_dex)
+        self.game_state.state_changed.connect(self._on_state_changed_throttled)
+
+    def _on_state_changed_throttled(self):
+        # 팝업이 닫혀 있을 때는 CPU/위젯 재생성 부하 완전 차단
+        if not self.isVisible():
+            return
+        cur_tab = self.stack.currentIndex()
+        if cur_tab not in (1, 2):
+            return
+        if not self._live_refresh_pending:
+            self._live_refresh_pending = True
+            self._live_refresh_timer.start(250)
+
+    def _flush_live_refresh(self):
+        self._live_refresh_pending = False
+        if not self.isVisible():
+            return
+        cur_tab = self.stack.currentIndex()
+        if cur_tab == 1:
+            self._refresh_activities()
+        elif cur_tab == 2:
+            self._refresh_dex()
 
     def _on_news_updated_in_dialog(self, _news_item: dict):
+        if not self.isVisible():
+            return
         self.refresh_news()
-        if self.isVisible() and self.stack.currentIndex() == 0:
+        if self.stack.currentIndex() == 0:
             self.game_state.clear_unread_news()
             self._animate_first_news_card()
 
@@ -706,7 +826,15 @@ class NewsDialog(QDialog):
                         color: #e6edf3;
                     }
                 """)
-        self.refresh_all()
+
+        if index == 0:
+            self.refresh_news()
+        elif index == 1:
+            self._refresh_activities()
+        elif index == 2:
+            self._refresh_dex()
+        elif index == 3:
+            self.refresh_settings()
 
     def refresh_all(self):
         self.refresh_news()
@@ -714,6 +842,32 @@ class NewsDialog(QDialog):
         self.refresh_settings()
 
     def refresh_settings(self):
+        if self.sound_manager is not None and hasattr(self, "btn_mute_toggle"):
+            vol_pct = int(round(self.sound_manager.volume * 100))
+            self.slider_volume.blockSignals(True)
+            self.slider_volume.setValue(vol_pct)
+            self.slider_volume.blockSignals(False)
+            self.lbl_volume_pct.setText(f"{vol_pct}%")
+
+            if self.sound_manager.muted:
+                self.btn_mute_toggle.setText("🔇 음소거 중")
+                self.btn_mute_toggle.setStyleSheet("""
+                    QPushButton {
+                        background-color: #2c1619; color: #ffa198;
+                        border: 1px solid #f85149; border-radius: 4px;
+                        padding: 6px 10px; font-weight: bold; font-size: 12px;
+                    }
+                """)
+            else:
+                self.btn_mute_toggle.setText("🔊 효과음 켜짐")
+                self.btn_mute_toggle.setStyleSheet("""
+                    QPushButton {
+                        background-color: #12261e; color: #7ee787;
+                        border: 1px solid #2ea043; border-radius: 4px;
+                        padding: 6px 10px; font-weight: bold; font-size: 12px;
+                    }
+                """)
+
         if hasattr(self, "lbl_save_status"):
             self.lbl_save_status.setText(
                 f"최근 저장: {self.save_manager.last_saved_time} | 저장 경로: {os.path.abspath(self.save_manager.save_dir)}"
@@ -823,45 +977,83 @@ class NewsDialog(QDialog):
             self.news_list_layout.addWidget(card)
 
     def refresh_activities_and_dex(self):
-        self._clear_layout(self.activity_layout)
-        for act in self.game_state.ai_activities:
-            box = QFrame()
-            is_active = (act["status"] == "가동 중")
-            box.setStyleSheet(f"""
-                QFrame {{
-                    background-color: {'#12261e' if is_active else '#161b22'};
-                    border: 1px solid {'#2ea043' if is_active else '#30363d'};
-                    border-radius: 6px;
-                    padding: 10px 12px;
-                }}
-            """)
-            row = QHBoxLayout(box)
-            lbl_name = QLabel(f"● {act['name']}")
-            lbl_name.setStyleSheet(f"""
-                background-color: transparent;
-                font-weight: bold;
-                font-size: 13.5px;
-                color: {'#e6edf3' if is_active else '#8b949e'};
-                border: none;
-            """)
-            lbl_rate = QLabel(f"[{act['status']}] {act['rate']}")
-            lbl_rate.setStyleSheet(f"""
-                background-color: transparent;
-                font-family: 'Consolas', 'D2Coding', monospace;
-                font-weight: bold;
-                font-size: 12.5px;
-                color: {'#7ee787' if is_active else '#6e7681'};
-                border: none;
-            """)
-            row.addWidget(lbl_name)
-            row.addStretch()
-            row.addWidget(lbl_rate)
-            self.activity_layout.addWidget(box)
+        self._refresh_activities()
+        self._refresh_dex()
 
-        # 도감 & 영구 엔딩 컬렉션 표시 (총 21종 통합 게이지 포함)
+    def _refresh_activities(self):
+        acts = self.game_state.ai_activities
+        if len(self._activity_cards) != len(acts):
+            self._clear_layout(self.activity_layout)
+            self._activity_cards.clear()
+            for _ in acts:
+                box = QFrame()
+                row = QHBoxLayout(box)
+                lbl_name = QLabel()
+                lbl_rate = QLabel()
+                row.addWidget(lbl_name)
+                row.addStretch()
+                row.addWidget(lbl_rate)
+                self.activity_layout.addWidget(box)
+                self._activity_cards.append({
+                    "box": box,
+                    "lbl_name": lbl_name,
+                    "lbl_rate": lbl_rate,
+                    "last_active": None,
+                    "last_name": "",
+                    "last_rate": "",
+                })
+
+        for card_info, act in zip(self._activity_cards, acts):
+            is_active = (act["status"] == "가동 중")
+            name_text = f"● {act['name']}"
+            rate_text = f"[{act['status']}] {act['rate']}"
+
+            if card_info["last_name"] != name_text:
+                card_info["last_name"] = name_text
+                card_info["lbl_name"].setText(name_text)
+
+            if card_info["last_rate"] != rate_text:
+                card_info["last_rate"] = rate_text
+                card_info["lbl_rate"].setText(rate_text)
+
+            if card_info["last_active"] != is_active:
+                card_info["last_active"] = is_active
+                card_info["box"].setStyleSheet(f"""
+                    QFrame {{
+                        background-color: {'#12261e' if is_active else '#161b22'};
+                        border: 1px solid {'#2ea043' if is_active else '#30363d'};
+                        border-radius: 6px;
+                        padding: 10px 12px;
+                    }}
+                """)
+                card_info["lbl_name"].setStyleSheet(f"""
+                    background-color: transparent;
+                    font-weight: bold;
+                    font-size: 13.5px;
+                    color: {'#e6edf3' if is_active else '#8b949e'};
+                    border: none;
+                """)
+                card_info["lbl_rate"].setStyleSheet(f"""
+                    background-color: transparent;
+                    font-family: 'Consolas', 'D2Coding', monospace;
+                    font-weight: bold;
+                    font-size: 12.5px;
+                    color: {'#7ee787' if is_active else '#6e7681'};
+                    border: none;
+                """)
+
+    def _refresh_dex(self):
+        endings_unlocked = self.game_state.unlocked_endings & self.game_state.VALID_ENDING_IDS
+        dex_sig = (
+            tuple(sorted(endings_unlocked)),
+            tuple(bool(d["unlocked"]) for d in self.game_state.encyclopedia),
+        )
+        if self._last_dex_sig == dex_sig:
+            return
+        self._last_dex_sig = dex_sig
+
         self._clear_layout(self.dex_layout)
 
-        endings_unlocked = self.game_state.unlocked_endings & self.game_state.VALID_ENDING_IDS
         story_unlocked_cnt = sum(1 for d in self.game_state.encyclopedia if d["unlocked"])
         story_total_cnt = len(self.game_state.encyclopedia)
         endings_total_cnt = len(self.game_state.ENDINGS_CATALOG)
@@ -870,7 +1062,6 @@ class NewsDialog(QDialog):
         all_total = story_total_cnt + endings_total_cnt
         pct = int((all_unlocked / all_total) * 100) if all_total > 0 else 0
 
-        # 통합 달성률 게이지 카드
         gauge_card = QFrame()
         gauge_card.setStyleSheet("""
             QFrame {
@@ -915,7 +1106,6 @@ class NewsDialog(QDialog):
         g_vbox.addWidget(pbar)
         self.dex_layout.addWidget(gauge_card)
 
-        # 1. 엔딩 컬렉션 섹션
         basic_count = self.game_state.get_basic_ending_count()
         lbl_end_header = QLabel(
             f"엔딩 컬렉션: {basic_count} / 4 달성"
@@ -965,7 +1155,6 @@ class NewsDialog(QDialog):
             v.addWidget(lbl_d)
             self.dex_layout.addWidget(card)
 
-        # 2. 수집 도감 섹션
         lbl_progress = QLabel(f"연대기 도감: {story_unlocked_cnt} / {story_total_cnt}")
         lbl_progress.setStyleSheet(
             "background-color: transparent; font-size: 12.5px; font-weight: bold; color: #58a6ff; margin-top: 8px;"
