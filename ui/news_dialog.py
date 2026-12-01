@@ -1,12 +1,15 @@
 import os
+import json
 import time
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QWidget, QFrame, QStackedWidget,
-    QTextEdit, QMessageBox, QFileDialog, QApplication, QProgressBar, QSlider
+    QTextEdit, QLineEdit, QCheckBox, QMessageBox, QFileDialog,
+    QApplication, QProgressBar, QSlider
 )
 from PyQt6.QtCore import Qt, QPropertyAnimation, QPoint, QEasingCurve, QTimer
 from core.save_preview import get_save_slot_preview
+from core.number_format import format_number, parse_token_amount
 from ui.window_style import apply_dark_titlebar
 
 
@@ -117,7 +120,9 @@ class NewsCardWidget(QFrame):
 
 
 class NewsDialog(QDialog):
-    """다크 확장 팝업창 (최근 뉴스 / AI 활동 / 도감 & 엔딩 기록 / 설정 4단 탭 지원)"""
+    """다크 확장 팝업창 (최근 뉴스 / AI 활동 / 도감 & 엔딩 & NG+ 특전 / 설정 & 숨겨진 관리자 모드)"""
+
+    DEBUG_ACTIVATION_CODE = "testmodeactivate"
 
     def __init__(self, game_state, save_manager, parent=None, sound_manager=None):
         super().__init__(parent)
@@ -140,6 +145,7 @@ class NewsDialog(QDialog):
         self._activity_cards: list[dict] = []
         self._last_dex_sig: tuple | None = None
         self._live_refresh_pending: bool = False
+        self._debug_unlocked: bool = self._load_debug_unlocked()
 
         self._live_refresh_timer = QTimer(self)
         self._live_refresh_timer.setSingleShot(True)
@@ -148,6 +154,28 @@ class NewsDialog(QDialog):
         self._init_ui()
         self._connect_signals()
         self.refresh_all()
+
+    def _get_debug_flag_path(self) -> str:
+        return os.path.join(self.save_manager.save_dir, "debug_mode.json")
+
+    def _load_debug_unlocked(self) -> bool:
+        path = self._get_debug_flag_path()
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return bool(isinstance(data, dict) and data.get("unlocked", False))
+        except Exception:
+            return False
+
+    def _save_debug_unlocked(self):
+        try:
+            os.makedirs(self.save_manager.save_dir, exist_ok=True)
+            with open(self._get_debug_flag_path(), "w", encoding="utf-8") as f:
+                json.dump({"unlocked": True}, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -340,6 +368,14 @@ class NewsDialog(QDialog):
             }
             QPushButton:hover { background-color: #30363d; border-color: #8b949e; }
         """
+        btn_debug_style = """
+            QPushButton {
+                background-color: #161b22; color: #e2c5ff;
+                border: 1px solid #6e40c9; border-radius: 4px;
+                padding: 5px 10px; font-weight: bold; font-size: 11.5px;
+            }
+            QPushButton:hover { background-color: #2f1f4a; border-color: #bc8cff; color: #ffffff; }
+        """
 
         # 0. 오디오 및 효과음(SFX) 설정
         sec_audio = QFrame()
@@ -349,14 +385,14 @@ class NewsDialog(QDialog):
 
         lbl_audio_title = QLabel("0. 오디오 및 합성 효과음(SFX) 설정")
         lbl_audio_title.setStyleSheet(
-            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none;"
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none; padding: 0px;"
         )
         audio_layout.addWidget(lbl_audio_title)
 
         audio_row = QHBoxLayout()
         audio_row.setSpacing(10)
 
-        self.btn_mute_toggle = QPushButton("🔊 음소거 해제됨")
+        self.btn_mute_toggle = QPushButton("🔊 효과음 켜짐")
         self.btn_mute_toggle.setFixedWidth(130)
         self.btn_mute_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_mute_toggle.clicked.connect(self._on_toggle_mute)
@@ -388,11 +424,17 @@ class NewsDialog(QDialog):
         self.slider_volume.valueChanged.connect(self._on_volume_changed)
 
         self.lbl_volume_pct = QLabel("65%")
-        self.lbl_volume_pct.setFixedWidth(44)
+        self.lbl_volume_pct.setMinimumWidth(56)
         self.lbl_volume_pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.lbl_volume_pct.setStyleSheet(
-            "background-color: transparent; font-family: 'Consolas', monospace; font-size: 12px; font-weight: bold; color: #79c0ff; border: none;"
-        )
+        self.lbl_volume_pct.setStyleSheet("""
+            background-color: transparent;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 12.5px;
+            font-weight: bold;
+            color: #79c0ff;
+            border: none;
+            padding: 0px;
+        """)
 
         btn_test_sfx = QPushButton("테스트 재생")
         btn_test_sfx.setStyleSheet(btn_normal_style)
@@ -413,10 +455,14 @@ class NewsDialog(QDialog):
         auto_layout.setSpacing(8)
 
         lbl_auto_title = QLabel("1. 데이터 영속성 및 자동 백업 관리")
-        lbl_auto_title.setStyleSheet("background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none;")
+        lbl_auto_title.setStyleSheet(
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none; padding: 0px;"
+        )
         self.lbl_save_status = QLabel("상태: 30초마다 자동 저장 및 직전 백업본(.bak) 생성 활성")
         self.lbl_save_status.setWordWrap(True)
-        self.lbl_save_status.setStyleSheet("background-color: transparent; font-size: 12px; color: #8b949e; border: none;")
+        self.lbl_save_status.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #8b949e; border: none; padding: 0px;"
+        )
 
         auto_btn_row = QHBoxLayout()
         btn_manual_save = QPushButton("지금 즉시 저장 및 백업")
@@ -445,7 +491,9 @@ class NewsDialog(QDialog):
         branch_layout.setSpacing(10)
 
         lbl_branch_title = QLabel("2. 분기 저장 슬롯 (엔딩 분기 되돌리기용 체크포인트)")
-        lbl_branch_title.setStyleSheet("background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none;")
+        lbl_branch_title.setStyleSheet(
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none; padding: 0px;"
+        )
         branch_layout.addWidget(lbl_branch_title)
 
         self.branch_slot_widgets = {}
@@ -469,7 +517,7 @@ class NewsDialog(QDialog):
             lbl_slot_title = QLabel(f"슬롯 {slot} · 비어 있는 슬롯")
             lbl_slot_title.setWordWrap(True)
             lbl_slot_title.setStyleSheet(
-                "background-color: transparent; font-size: 13px; font-weight: bold; color: #8b949e; border: none;"
+                "background-color: transparent; font-size: 13px; font-weight: bold; color: #8b949e; border: none; padding: 0px;"
             )
             lbl_slot_sub = QLabel("저장된 데이터가 없습니다.")
             lbl_slot_sub.setWordWrap(True)
@@ -479,6 +527,7 @@ class NewsDialog(QDialog):
                 font-size: 11px;
                 color: #8b949e;
                 border: none;
+                padding: 0px;
             """)
 
             info_col.addWidget(lbl_slot_title)
@@ -515,7 +564,9 @@ class NewsDialog(QDialog):
         b64_layout.setSpacing(8)
 
         lbl_b64_title = QLabel("3. Base64 세이브 코드 내보내기 / 불러오기")
-        lbl_b64_title.setStyleSheet("background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none;")
+        lbl_b64_title.setStyleSheet(
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #f0f6fc; border: none; padding: 0px;"
+        )
         b64_layout.addWidget(lbl_b64_title)
 
         self.txt_b64 = QTextEdit()
@@ -552,24 +603,76 @@ class NewsDialog(QDialog):
 
         layout.addWidget(sec_b64)
 
-        # 4. 디버그 옵션
-        sec_debug = QFrame()
-        sec_debug.setStyleSheet("""
+        # 4. 숨겨진 관리자(디버그) 패널 — testmodeactivate 입력 시 영구 해금
+        self.sec_debug = QFrame()
+        self.sec_debug.setStyleSheet("""
             QFrame {
                 background-color: #241833;
-                border: 1px solid #8957e5;
+                border: 1.5px solid #8957e5;
                 border-radius: 6px;
                 padding: 12px;
             }
         """)
-        debug_layout = QVBoxLayout(sec_debug)
-        debug_layout.setSpacing(8)
+        debug_layout = QVBoxLayout(self.sec_debug)
+        debug_layout.setSpacing(10)
 
-        lbl_debug_title = QLabel("4. [DEBUG] 명령어 입력 난이도 단계 강제 설정 (Tier 1 ~ 4)")
-        lbl_debug_title.setStyleSheet("background-color: transparent; font-size: 14px; font-weight: bold; color: #d2a8ff; border: none;")
+        lbl_debug_title = QLabel("★ [ADMIN / DEBUG] 관리자 테스트 패널")
+        lbl_debug_title.setStyleSheet(
+            "background-color: transparent; font-size: 14px; font-weight: bold; color: #d2a8ff; border: none; padding: 0px;"
+        )
+        debug_layout.addWidget(lbl_debug_title)
 
-        self.lbl_debug_tier_desc = QLabel("현재 적용 단계: Tier 1 (초기 복잡한 파이썬 코드)")
-        self.lbl_debug_tier_desc.setStyleSheet("background-color: transparent; font-size: 12px; color: #c9d1d9; border: none;")
+        # 4-1. 임의 토큰 지급
+        lbl_tok_sub = QLabel("• 임의 토큰 지급 (숫자 또는 K / M / B / T 단위 지원, 예: 500, 100K, 2.5M, 1T)")
+        lbl_tok_sub.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none; padding: 0px;"
+        )
+        debug_layout.addWidget(lbl_tok_sub)
+
+        tok_row = QHBoxLayout()
+        tok_row.setSpacing(6)
+        self.txt_debug_tokens = QLineEdit()
+        self.txt_debug_tokens.setPlaceholderText("지급할 토큰 수량 입력 (예: 100K)")
+        self.txt_debug_tokens.setStyleSheet("""
+            QLineEdit {
+                background-color: #0d1117;
+                color: #f0f6fc;
+                border: 1px solid #6e40c9;
+                border-radius: 4px;
+                padding: 5px 8px;
+                font-family: 'Consolas', 'D2Coding', monospace;
+                font-size: 12px;
+            }
+            QLineEdit:focus { border-color: #bc8cff; }
+        """)
+        self.txt_debug_tokens.returnPressed.connect(self._on_debug_grant_tokens)
+
+        btn_grant_tok = QPushButton("토큰 지급")
+        btn_grant_tok.setStyleSheet(btn_primary_style)
+        btn_grant_tok.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_grant_tok.clicked.connect(self._on_debug_grant_tokens)
+
+        tok_row.addWidget(self.txt_debug_tokens, stretch=1)
+        tok_row.addWidget(btn_grant_tok)
+        debug_layout.addLayout(tok_row)
+
+        preset_tok_row = QHBoxLayout()
+        preset_tok_row.setSpacing(6)
+        for label_txt, amt in (("+1K", 1e3), ("+100K", 1e5), ("+10M", 1e7), ("+1B", 1e9), ("+1T", 1e12)):
+            btn_p = QPushButton(label_txt)
+            btn_p.setStyleSheet(btn_debug_style)
+            btn_p.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_p.clicked.connect(lambda checked, a=amt: self._grant_tokens_amount(a))
+            preset_tok_row.addWidget(btn_p)
+        preset_tok_row.addStretch()
+        debug_layout.addLayout(preset_tok_row)
+
+        # 4-2. 명령어 입력 난이도 강제 설정 (Tier 1 ~ 4)
+        self.lbl_debug_tier_desc = QLabel("• 명령어 입력 난이도: Tier 1 (초기 복잡한 파이썬 코드)")
+        self.lbl_debug_tier_desc.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none; padding: 0px;"
+        )
+        debug_layout.addWidget(self.lbl_debug_tier_desc)
 
         tier_btn_row = QHBoxLayout()
         tier_btn_row.setSpacing(8)
@@ -586,12 +689,83 @@ class NewsDialog(QDialog):
             btn_t.clicked.connect(lambda checked, t=t_num: self._on_select_debug_tier(t))
             self.tier_buttons[t_num] = btn_t
             tier_btn_row.addWidget(btn_t)
-
         tier_btn_row.addStretch()
-        debug_layout.addWidget(lbl_debug_title)
-        debug_layout.addWidget(self.lbl_debug_tier_desc)
         debug_layout.addLayout(tier_btn_row)
-        layout.addWidget(sec_debug)
+
+        # 4-3. 이벤트 & 관제탑 즉시 테스트 액션
+        lbl_act_sub = QLabel("• 시스템 / 관제탑 즉시 테스트")
+        lbl_act_sub.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none; padding: 0px;"
+        )
+        debug_layout.addWidget(lbl_act_sub)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(6)
+
+        btn_dbg_news = QPushButton("랜덤 뉴스 즉시 발송")
+        btn_dbg_news.setStyleSheet(btn_debug_style)
+        btn_dbg_news.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_dbg_news.clicked.connect(self._on_debug_trigger_news)
+
+        btn_dbg_buf = QPushButton("관제탑 버퍼 100% 충전")
+        btn_dbg_buf.setStyleSheet(btn_debug_style)
+        btn_dbg_buf.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_dbg_buf.clicked.connect(self._on_debug_fill_buffer)
+
+        btn_dbg_bot = QPushButton("Q/W/E 병목 강제 발생")
+        btn_dbg_bot.setStyleSheet(btn_debug_style)
+        btn_dbg_bot.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_dbg_bot.clicked.connect(self._on_debug_force_bottleneck)
+
+        action_row.addWidget(btn_dbg_news)
+        action_row.addWidget(btn_dbg_buf)
+        action_row.addWidget(btn_dbg_bot)
+        action_row.addStretch()
+        debug_layout.addLayout(action_row)
+
+        # 4-4. 다회차(NG+) 엔딩 달성 토글
+        lbl_end_sub = QLabel("• 다회차(NG+) 엔딩 달성 상태 강제 토글 (즉시 반영 및 저장)")
+        lbl_end_sub.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none; padding: 0px;"
+        )
+        debug_layout.addWidget(lbl_end_sub)
+
+        ending_row = QHBoxLayout()
+        ending_row.setSpacing(10)
+        self.debug_ending_checks: dict[str, QCheckBox] = {}
+        for end_info in self.game_state.ENDINGS_CATALOG:
+            eid = end_info["id"]
+            cb = QCheckBox(end_info["code"])
+            cb.setCursor(Qt.CursorShape.PointingHandCursor)
+            cb.setStyleSheet("""
+                QCheckBox {
+                    background-color: transparent;
+                    color: #e2c5ff;
+                    font-family: 'Consolas', 'D2Coding', monospace;
+                    font-size: 11.5px;
+                    font-weight: bold;
+                    spacing: 5px;
+                }
+                QCheckBox::indicator {
+                    width: 14px;
+                    height: 14px;
+                    border: 1px solid #8957e5;
+                    border-radius: 3px;
+                    background-color: #0d1117;
+                }
+                QCheckBox::indicator:checked {
+                    background-color: #8957e5;
+                    border-color: #d2a8ff;
+                }
+            """)
+            cb.toggled.connect(lambda checked, x=eid: self._on_debug_toggle_ending(x, checked))
+            self.debug_ending_checks[eid] = cb
+            ending_row.addWidget(cb)
+        ending_row.addStretch()
+        debug_layout.addLayout(ending_row)
+
+        self.sec_debug.setVisible(self._debug_unlocked)
+        layout.addWidget(self.sec_debug)
 
         # 5. 위험 구역: 전체 데이터 초기화
         sec_reset = QFrame()
@@ -604,8 +778,10 @@ class NewsDialog(QDialog):
             }
         """)
         reset_layout = QHBoxLayout(sec_reset)
-        lbl_reset = QLabel("게임 진행 데이터 전체 초기화 (달성한 엔딩 컬렉션은 유지)")
-        lbl_reset.setStyleSheet("background-color: transparent; font-size: 13px; font-weight: bold; color: #ffa198; border: none;")
+        lbl_reset = QLabel("게임 진행 데이터 전체 초기화 (달성한 엔딩 컬렉션 및 NG+ 특전 유지)")
+        lbl_reset.setStyleSheet(
+            "background-color: transparent; font-size: 13px; font-weight: bold; color: #ffa198; border: none; padding: 0px;"
+        )
 
         btn_reset = QPushButton("데이터 초기화")
         btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -626,6 +802,63 @@ class NewsDialog(QDialog):
 
         return container
 
+    # ==================== 디버그 / 관리자 액션 핸들러 ====================
+    def _grant_tokens_amount(self, amount: float):
+        if amount == 0:
+            return
+        self.game_state.tokens = max(0.0, self.game_state.tokens + amount)
+        self.game_state.state_changed.emit()
+
+    def _on_debug_grant_tokens(self):
+        raw = self.txt_debug_tokens.text()
+        val = parse_token_amount(raw)
+        if val is None or val <= 0:
+            QMessageBox.warning(
+                self,
+                "입력 형식 오류",
+                "올바른 양수 수량을 입력해 주세요.\n(예: 500, 100K, 2.5M, 1B, 1T)"
+            )
+            return
+        self._grant_tokens_amount(val)
+        self.txt_debug_tokens.clear()
+        QMessageBox.information(
+            self,
+            "디버그 토큰 지급",
+            f"+{format_number(val)} Token이 지급되었습니다."
+        )
+
+    def _on_debug_trigger_news(self):
+        self.game_state.trigger_random_news()
+
+    def _on_debug_fill_buffer(self):
+        if not getattr(self.game_state, "is_supervisor_mode", False):
+            QMessageBox.information(self, "안내", "현재 관제탑(Supervisor) 모드가 활성화되어 있지 않습니다.")
+            return
+        cap = getattr(self.game_state, "buffer_max_capacity", 0.0)
+        if cap > 0:
+            self.game_state.gradient_buffer = cap
+            self.game_state.state_changed.emit()
+
+    def _on_debug_force_bottleneck(self):
+        if not getattr(self.game_state, "is_supervisor_mode", False):
+            QMessageBox.information(self, "안내", "현재 관제탑(Supervisor) 모드가 활성화되어 있지 않습니다.")
+            return
+        if hasattr(self.game_state, "_trigger_bottleneck"):
+            self.game_state._trigger_bottleneck(force_all=True)
+            self.game_state.state_changed.emit()
+
+    def _on_debug_toggle_ending(self, ending_id: str, checked: bool):
+        if checked:
+            self.game_state.unlocked_endings.add(ending_id)
+        else:
+            self.game_state.unlocked_endings.discard(ending_id)
+        self.save_manager.save_unlocked_endings(sorted(self.game_state.unlocked_endings))
+        if hasattr(self.game_state, "_recalculate_ai_activities"):
+            self.game_state._recalculate_ai_activities()
+        self._last_dex_sig = None
+        self.game_state.state_changed.emit()
+
+    # ==================== 오디오 / 저장 / 불러오기 핸들러 ====================
     def _on_toggle_mute(self):
         if self.sound_manager is None:
             return
@@ -722,6 +955,21 @@ class NewsDialog(QDialog):
 
     def _on_import_base64(self):
         raw_code = self.txt_b64.toPlainText()
+        if raw_code.strip().lower() == self.DEBUG_ACTIVATION_CODE:
+            self._debug_unlocked = True
+            self._save_debug_unlocked()
+            self.txt_b64.clear()
+            self.sec_debug.show()
+            self.refresh_settings()
+            if self.sound_manager is not None:
+                self.sound_manager.play("story_unlock")
+            QMessageBox.information(
+                self,
+                "관리자 모드 해금",
+                "관리자(디버그) 모드가 영구 해금되었습니다.\n설정 탭 하단의 관리자 테스트 패널을 사용할 수 있습니다."
+            )
+            return
+
         ok, result = self.save_manager.import_base64(raw_code)
         if ok and isinstance(result, dict):
             self.game_state.from_dict(result)
@@ -739,7 +987,7 @@ class NewsDialog(QDialog):
         reply = QMessageBox.warning(
             self,
             "전체 데이터 초기화",
-            "정말로 모든 진행 상황과 자동 저장/백업 파일을 초기화하시겠습니까?\n(분기 저장 슬롯 및 달성한 엔딩 컬렉션은 유지됩니다.)",
+            "정말로 모든 진행 상황과 자동 저장/백업 파일을 초기화하시겠습니까?\n(분기 저장 슬롯 및 달성한 엔딩 컬렉션/NG+ 특전은 유지됩니다.)",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
@@ -762,7 +1010,6 @@ class NewsDialog(QDialog):
         self.game_state.state_changed.connect(self._on_state_changed_throttled)
 
     def _on_state_changed_throttled(self):
-        # 팝업이 닫혀 있을 때는 CPU/위젯 재생성 부하 완전 차단
         if not self.isVisible():
             return
         cur_tab = self.stack.currentIndex()
@@ -888,7 +1135,7 @@ class NewsDialog(QDialog):
                 """)
                 widgets["title"].setText(f"슬롯 {slot} · {preview['title']}")
                 widgets["title"].setStyleSheet(
-                    "background-color: transparent; font-size: 13px; font-weight: bold; color: #79c0ff; border: none;"
+                    "background-color: transparent; font-size: 13px; font-weight: bold; color: #79c0ff; border: none; padding: 0px;"
                 )
                 widgets["sub"].setText(preview["subtitle"])
                 widgets["sub"].setStyleSheet("""
@@ -897,6 +1144,7 @@ class NewsDialog(QDialog):
                     font-size: 11px;
                     color: #c9d1d9;
                     border: none;
+                    padding: 0px;
                 """)
                 widgets["load_btn"].setEnabled(True)
             else:
@@ -910,7 +1158,7 @@ class NewsDialog(QDialog):
                 """)
                 widgets["title"].setText(f"슬롯 {slot} · {preview['title']}")
                 widgets["title"].setStyleSheet(
-                    "background-color: transparent; font-size: 13px; font-weight: bold; color: #8b949e; border: none;"
+                    "background-color: transparent; font-size: 13px; font-weight: bold; color: #8b949e; border: none; padding: 0px;"
                 )
                 widgets["sub"].setText(preview["subtitle"])
                 widgets["sub"].setStyleSheet("""
@@ -919,8 +1167,12 @@ class NewsDialog(QDialog):
                     font-size: 11px;
                     color: #6e7681;
                     border: none;
+                    padding: 0px;
                 """)
                 widgets["load_btn"].setEnabled(False)
+
+        if hasattr(self, "sec_debug"):
+            self.sec_debug.setVisible(self._debug_unlocked)
 
         current_tier = getattr(self.game_state, "command_tier", 1)
         tier_descriptions = {
@@ -930,7 +1182,7 @@ class NewsDialog(QDialog):
             4: "Tier 4 (초단축 AI 코어 제어 - 6~9자)"
         }
         if hasattr(self, "lbl_debug_tier_desc"):
-            self.lbl_debug_tier_desc.setText(f"현재 적용 단계: {tier_descriptions.get(current_tier, '')}")
+            self.lbl_debug_tier_desc.setText(f"• 명령어 입력 난이도: {tier_descriptions.get(current_tier, '')}")
 
         for t_num, btn in self.tier_buttons.items():
             if t_num == current_tier:
@@ -950,6 +1202,12 @@ class NewsDialog(QDialog):
                     }
                     QPushButton:hover { background-color: #21262d; }
                 """)
+
+        if hasattr(self, "debug_ending_checks"):
+            for eid, cb in self.debug_ending_checks.items():
+                cb.blockSignals(True)
+                cb.setChecked(eid in self.game_state.unlocked_endings)
+                cb.blockSignals(False)
 
     def _clear_layout(self, layout):
         while layout.count():
@@ -1032,6 +1290,7 @@ class NewsDialog(QDialog):
                     font-size: 13.5px;
                     color: {'#e6edf3' if is_active else '#8b949e'};
                     border: none;
+                    padding: 0px;
                 """)
                 card_info["lbl_rate"].setStyleSheet(f"""
                     background-color: transparent;
@@ -1040,11 +1299,14 @@ class NewsDialog(QDialog):
                     font-size: 12.5px;
                     color: {'#7ee787' if is_active else '#6e7681'};
                     border: none;
+                    padding: 0px;
                 """)
 
     def _refresh_dex(self):
         endings_unlocked = self.game_state.unlocked_endings & self.game_state.VALID_ENDING_IDS
+        ng_lvl = self.game_state.get_ng_plus_level() if hasattr(self.game_state, "get_ng_plus_level") else 0
         dex_sig = (
+            ng_lvl,
             tuple(sorted(endings_unlocked)),
             tuple(bool(d["unlocked"]) for d in self.game_state.encyclopedia),
         )
@@ -1062,6 +1324,35 @@ class NewsDialog(QDialog):
         all_total = story_total_cnt + endings_total_cnt
         pct = int((all_unlocked / all_total) * 100) if all_total > 0 else 0
 
+        # 다회차(NG+) 계단식 루프 특전 배너 카드
+        if hasattr(self.game_state, "get_ng_plus_summary"):
+            ng_card = QFrame()
+            is_ng = ng_lvl > 0
+            ng_card.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {'#1e1630' if is_ng else '#161b22'};
+                    border: 1.5px solid {'#8957e5' if is_ng else '#30363d'};
+                    border-radius: 6px;
+                    padding: 10px 14px;
+                }}
+            """)
+            ng_vbox = QVBoxLayout(ng_card)
+            ng_vbox.setSpacing(4)
+            lbl_ng_title = QLabel(
+                f"◆ 회차 계승 특전 (NG+ Lv.{ng_lvl})" if is_ng else "◆ 회차 계승 특전 (초회차)"
+            )
+            lbl_ng_title.setStyleSheet(
+                f"background-color: transparent; font-size: 13px; font-weight: bold; color: {'#d2a8ff' if is_ng else '#8b949e'}; border: none; padding: 0px;"
+            )
+            lbl_ng_desc = QLabel(self.game_state.get_ng_plus_summary())
+            lbl_ng_desc.setWordWrap(True)
+            lbl_ng_desc.setStyleSheet(
+                f"background-color: transparent; font-size: 12px; color: {'#e6edf3' if is_ng else '#8b949e'}; border: none; padding: 0px;"
+            )
+            ng_vbox.addWidget(lbl_ng_title)
+            ng_vbox.addWidget(lbl_ng_desc)
+            self.dex_layout.addWidget(ng_card)
+
         gauge_card = QFrame()
         gauge_card.setStyleSheet("""
             QFrame {
@@ -1075,12 +1366,14 @@ class NewsDialog(QDialog):
         g_vbox.setSpacing(6)
         g_row = QHBoxLayout()
         lbl_g_title = QLabel("전체 도감 달성률 (엔딩 컬렉션 + 연대기 기록)")
-        lbl_g_title.setStyleSheet("background-color: transparent; font-size: 13px; font-weight: bold; color: #d2a8ff; border: none;")
+        lbl_g_title.setStyleSheet(
+            "background-color: transparent; font-size: 13px; font-weight: bold; color: #d2a8ff; border: none; padding: 0px;"
+        )
         lbl_g_val = QLabel(f"{all_unlocked} / {all_total} ({pct}%)")
         lbl_g_val.setStyleSheet("""
             background-color: transparent;
             font-family: 'Consolas', 'D2Coding', monospace;
-            font-size: 13px; font-weight: bold; color: #79c0ff; border: none;
+            font-size: 13px; font-weight: bold; color: #79c0ff; border: none; padding: 0px;
         """)
         g_row.addWidget(lbl_g_title)
         g_row.addStretch()
@@ -1113,7 +1406,7 @@ class NewsDialog(QDialog):
         )
         lbl_end_header.setWordWrap(True)
         lbl_end_header.setStyleSheet(
-            "background-color: transparent; font-size: 12.5px; font-weight: bold; color: #bc8cff; margin-top: 6px;"
+            "background-color: transparent; font-size: 12.5px; font-weight: bold; color: #bc8cff; margin-top: 6px; padding: 0px;"
         )
         self.dex_layout.addWidget(lbl_end_header)
 
@@ -1147,17 +1440,21 @@ class NewsDialog(QDialog):
 
             lbl_t = QLabel(title_txt)
             lbl_t.setWordWrap(True)
-            lbl_t.setStyleSheet(f"background-color: transparent; font-weight: bold; font-size: 13px; color: {tc}; border: none;")
+            lbl_t.setStyleSheet(
+                f"background-color: transparent; font-weight: bold; font-size: 13px; color: {tc}; border: none; padding: 0px;"
+            )
             lbl_d = QLabel(desc_txt)
             lbl_d.setWordWrap(True)
-            lbl_d.setStyleSheet("background-color: transparent; font-size: 12px; color: #8b949e; border: none;")
+            lbl_d.setStyleSheet(
+                "background-color: transparent; font-size: 12px; color: #8b949e; border: none; padding: 0px;"
+            )
             v.addWidget(lbl_t)
             v.addWidget(lbl_d)
             self.dex_layout.addWidget(card)
 
         lbl_progress = QLabel(f"연대기 도감: {story_unlocked_cnt} / {story_total_cnt}")
         lbl_progress.setStyleSheet(
-            "background-color: transparent; font-size: 12.5px; font-weight: bold; color: #58a6ff; margin-top: 8px;"
+            "background-color: transparent; font-size: 12.5px; font-weight: bold; color: #58a6ff; margin-top: 8px; padding: 0px;"
         )
         self.dex_layout.addWidget(lbl_progress)
 
@@ -1180,14 +1477,14 @@ class NewsDialog(QDialog):
             lbl_t = QLabel(title_text)
             lbl_t.setWordWrap(True)
             lbl_t.setStyleSheet(
-                f"background-color: transparent; font-weight: bold; font-size: 13px; color: {'#79c0ff' if unlocked else '#8b949e'}; border: none;"
+                f"background-color: transparent; font-weight: bold; font-size: 13px; color: {'#79c0ff' if unlocked else '#8b949e'}; border: none; padding: 0px;"
             )
             lbl_d = QLabel(desc_text)
             lbl_d.setWordWrap(True)
             lbl_d.setStyleSheet(
-                "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none;"
+                "background-color: transparent; font-size: 12px; color: #c9d1d9; border: none; padding: 0px;"
                 if unlocked else
-                "background-color: transparent; font-size: 12px; color: #6e7681; border: none;"
+                "background-color: transparent; font-size: 12px; color: #6e7681; border: none; padding: 0px;"
             )
 
             v_layout.addWidget(lbl_t)

@@ -1,4 +1,5 @@
 import math
+import re
 
 
 def _format_4_sig_figs(scaled_value: float) -> str:
@@ -46,3 +47,38 @@ def format_number(value: float) -> str:
         exponent += 1
 
     return f"{mantissa:.3f} × 10^{exponent}"
+
+
+def format_rate(value: float) -> str:
+    """
+    생산량(Tk/Command, Tk/s 등) 전용 포맷
+    - 1,000 미만: 불필요한 끝 0을 제거한 최대 소수점 둘째 자리 표기 (예: 0.25, 3.5, 4)
+    - 1,000 이상: format_number()와 동일한 유효숫자 4자리 단위 표기
+    """
+    if value < 0:
+        return f"-{format_rate(-value)}"
+    if value < 1_000:
+        rounded = round(float(value), 2)
+        if rounded >= 1_000.0:
+            return "1.000K"
+        if rounded == 0.0:
+            return "0"
+        return f"{rounded:.2f}".rstrip("0").rstrip(".")
+    return format_number(value)
+
+
+def parse_token_amount(raw: str) -> float | None:
+    """디버그 지급용 숫자/단위 문자열 파서 (예: '500', '100K', '2.5M', '1.5B', '3T', '1e9')"""
+    s = (raw or "").strip().replace(",", "").replace(" ", "")
+    if not s:
+        return None
+    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([kKmMbBtT]?)", s)
+    if not m:
+        return None
+    num = float(m.group(1))
+    suffix = m.group(2).upper()
+    mult = {"": 1.0, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}[suffix]
+    val = num * mult
+    if not math.isfinite(val):
+        return None
+    return val

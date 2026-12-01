@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QTextCursor, QPainter, QColor, QPen
 from core.number_format import format_number
+from core.resource_path import resource_path
 from ui.singularity_controller import SingularityDialogueController
 
 
@@ -336,14 +337,6 @@ class VirtualConsoleWidget(QFrame):
         ]
     }
 
-    BOOT_SEQUENCE = [
-        ("[CC] Compiling local_ai_core.cpp ... OK", "#3fb950", 220),
-        ("[LD] Linking tensor_runtime.so ... OK", "#3fb950", 240),
-        ("[MEM] Allocating scratchpad buffer (64MB) ... OK", "#8b949e", 220),
-        ("[WARN] Unoptimized input buffer detected (Latency: 200ms)", "#d29922", 280),
-        ("> 시스템 초기화 완료... 로컬 LLM 환경 준비됨.", "#3fb950", 240),
-    ]
-
     def __init__(
         self,
         game_state,
@@ -352,8 +345,8 @@ class VirtualConsoleWidget(QFrame):
     ):
         super().__init__()
         self.game_state = game_state
-        self.commands_path = commands_path
-        self.dialogues_path = dialogues_path
+        self.commands_path = resource_path(commands_path)
+        self.dialogues_path = resource_path(dialogues_path)
         self.sound_manager = None
 
         self.command_pools = self._load_commands_from_json()
@@ -362,6 +355,7 @@ class VirtualConsoleWidget(QFrame):
 
         self.is_booting = True
         self._boot_step = 0
+        self._active_boot_sequence: list[tuple[str, str, int]] = []
         self._last_cooldown_ms = self.game_state.input_cooldown_ms
         self._was_supervisor_mode = False
         self._last_session_text = ""
@@ -556,7 +550,7 @@ class VirtualConsoleWidget(QFrame):
         self._apply_prompt_border("#2ea043")
         layout.addWidget(self.prompt_box)
 
-        # Chap 4~8 상단 버퍼 + 하단 3분할 Q/W/E 관제 패널
+        # Chap 4~8 (NG+ 조기 해금) 상단 버퍼 + 하단 3분할 Q/W/E 관제 패널
         self.supervisor_panel = SupervisorControlPanel(self.game_state, self)
         self.supervisor_panel.harvest_requested.connect(self._on_supervisor_harvest)
         self.supervisor_panel.subsystem_requested.connect(self._on_supervisor_subsystem)
@@ -654,15 +648,29 @@ class VirtualConsoleWidget(QFrame):
                 self.supervisor_panel.show()
                 self.setFocus()
                 self.append_log("------------------------------------------------------------", color="#30363d")
-                self.append_log(
-                    "[SYSTEM] 수동 커맨드 입력 폐기 -> 자율 신경망 관제 프로토콜(v4.0) 전환 완료",
-                    color="#58a6ff",
-                    bold=True
-                )
-                self.append_log(
-                    "  └ 상단 버퍼 수확([ENTER/SPACE]) 및 Q/W/E 병목 냉각으로 출력을 증폭하세요.",
-                    color="#8b949e"
-                )
+                ng_lvl = self.game_state.get_ng_plus_level() if hasattr(self.game_state, "get_ng_plus_level") else 0
+                if ng_lvl > 0 and self.game_state.get_current_chapter() < 4:
+                    unlock_ch = self.game_state.get_supervisor_unlock_chapter()
+                    bonus_pct = int(round((self.game_state.get_ng_plus_multiplier() - 1.0) * 100))
+                    self.append_log(
+                        f"[NG+ PRIVILEGE] 이전 루프 관측 데이터(Lv.{ng_lvl}) 기반으로 Chap {unlock_ch} 조기 관제 프로토콜이 가동되었습니다.",
+                        color="#d2a8ff",
+                        bold=True
+                    )
+                    self.append_log(
+                        f"  └ 영구 생산량 보너스 +{bonus_pct}% 활성 · 상단 버퍼 수확([ENTER/SPACE]) 및 Q/W/E 병목 냉각을 수행하세요.",
+                        color="#8b949e"
+                    )
+                else:
+                    self.append_log(
+                        "[SYSTEM] 수동 커맨드 입력 폐기 -> 자율 신경망 관제 프로토콜(v4.0) 전환 완료",
+                        color="#58a6ff",
+                        bold=True
+                    )
+                    self.append_log(
+                        "  └ 상단 버퍼 수확([ENTER/SPACE]) 및 Q/W/E 병목 냉각으로 출력을 증폭하세요.",
+                        color="#8b949e"
+                    )
                 self._reset_prompt_border()
             self.supervisor_panel.refresh_display()
         else:
@@ -754,7 +762,6 @@ class VirtualConsoleWidget(QFrame):
         self._pending_dev_line_idx = None
 
     def _trim_excess_doc_blocks(self):
-        """O(1) 최상단 블록 제거 — 160줄 초과 시에도 전체 HTML 재파싱 금지"""
         doc = self.log_view.document()
         max_blocks = self.MAX_LOG_LINES + (1 if self._live_block_active else 0)
         while doc.blockCount() > max_blocks:
@@ -765,7 +772,6 @@ class VirtualConsoleWidget(QFrame):
             c.deleteChar()
 
     def _set_live_block_html(self, html: str):
-        """O(1) 하단 타이핑/스피너 1줄만 인플레이스 교체"""
         doc = self.log_view.document()
         cursor = QTextCursor(doc)
         if not self._live_block_active:
@@ -799,7 +805,6 @@ class VirtualConsoleWidget(QFrame):
         doc = self.log_view.document()
         cursor = QTextCursor(doc)
         if self._live_block_active:
-            # 실시간 대화 출력 중이면 마지막 타이핑 줄 바로 위에 O(1) 삽입
             last_blk = doc.lastBlock()
             cursor.setPosition(last_blk.position())
             cursor.insertHtml(line_html)
@@ -821,7 +826,6 @@ class VirtualConsoleWidget(QFrame):
         return f'<span style="color:{color};{weight}">{escaped}</span>{cursor_suffix}'
 
     def render_log_view(self, active_line_html: str | None = None):
-        """SingularityDialogueController 호환용 전체 렌더러"""
         self._live_block_active = False
         lines = list(self._log_lines_html)
         if active_line_html is not None:
@@ -845,8 +849,8 @@ class VirtualConsoleWidget(QFrame):
         self.singularity_ctrl.stop_all()
 
         self.dialogue_panel.hide()
+        self.supervisor_panel.hide()
         self._was_supervisor_mode = False
-        self._sync_input_mode()
         self.clear_logs()
 
         self.is_booting = True
@@ -854,6 +858,18 @@ class VirtualConsoleWidget(QFrame):
         self._last_cooldown_ms = self.game_state.input_cooldown_ms
         self.current_cmd_entry = {"cmd": "", "output": ""}
         self.typed_text = ""
+
+        # 초기 200ms 상태일 때만 경고 1회 출력 (이미 쿨다운을 줄인 세이브 복원 시 생략)
+        seq = [
+            ("[CC] Compiling local_ai_core.cpp ... OK", "#3fb950", 200),
+            ("[LD] Linking tensor_runtime.so ... OK", "#3fb950", 220),
+            ("[MEM] Allocating scratchpad buffer (64MB) ... OK", "#8b949e", 200),
+        ]
+        if self.game_state.input_cooldown_ms >= 200:
+            seq.append(("[WARN] Unoptimized input buffer detected (Latency: 200ms)", "#d29922", 260))
+        seq.append(("> 시스템 초기화 완료... 로컬 LLM 환경 준비됨.", "#3fb950", 220))
+        self._active_boot_sequence = seq
+
         self._render_prompt_box()
         self._step_boot_sequence()
 
@@ -872,8 +888,8 @@ class VirtualConsoleWidget(QFrame):
         self.singularity_ctrl.start()
 
     def _step_boot_sequence(self):
-        if self._boot_step < len(self.BOOT_SEQUENCE):
-            msg, color, delay_ms = self.BOOT_SEQUENCE[self._boot_step]
+        if self._boot_step < len(self._active_boot_sequence):
+            msg, color, delay_ms = self._active_boot_sequence[self._boot_step]
             self.append_log(msg, color=color)
             self._boot_step += 1
             self.boot_timer.start(delay_ms)
@@ -890,7 +906,7 @@ class VirtualConsoleWidget(QFrame):
                 self.prompt_box.setFocus()
             self._schedule_next_auto_dialogue()
 
-    # ==================== 가상 대화 스피너 & 타자기 출력 엔진 (O(1) 인플레이스) ====================
+    # ==================== 가상 대화 스피너 & 타자기 출력 엔진 ====================
     def _schedule_next_auto_dialogue(self):
         delay_ms = int(random.uniform(35.0, 50.0) * 1000)
         self.auto_dialogue_timer.start(delay_ms)
@@ -1015,7 +1031,6 @@ class VirtualConsoleWidget(QFrame):
                 if len(self._log_lines_html) > self.MAX_LOG_LINES:
                     self._log_lines_html.pop(0)
 
-                # 개발자 대사 확정 완료 -> 다음 AI 줄을 새 라이브 블록으로 시작
                 self._live_block_active = False
                 self._pending_dev_line_idx = len(self._log_lines_html) - 1
                 self._dialogue_phase = "thinking_ai"
@@ -1120,7 +1135,7 @@ class VirtualConsoleWidget(QFrame):
 
     def _on_state_updated(self):
         self._update_session_header()
-        if self.is_dialogue_mode:
+        if self.is_dialogue_mode or self.is_booting:
             return
         self._sync_input_mode()
 

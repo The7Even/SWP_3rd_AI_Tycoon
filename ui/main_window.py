@@ -1,3 +1,4 @@
+import os
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout,
     QLabel, QFrame, QPushButton, QMessageBox, QFileDialog, QDialog, QLineEdit
@@ -7,7 +8,8 @@ from PyQt6.QtGui import QFontMetrics
 from core.game_state import GameState
 from core.save_manager import SaveManager
 from core.sound_manager import SoundManager
-from core.number_format import format_number
+from core.number_format import format_number, format_rate
+from core.resource_path import get_app_dir
 from ui.console_widget import VirtualConsoleWidget
 from ui.tree_widget import UpgradeTreeWidget
 from ui.news_dialog import NewsDialog
@@ -427,8 +429,9 @@ class MainWindow(QMainWindow):
             }
         """)
 
+        saves_path = os.path.join(get_app_dir(), "saves")
         self.game_state = GameState()
-        self.save_manager = SaveManager()
+        self.save_manager = SaveManager(save_dir=saves_path)
         self.sound_manager = SoundManager(settings_dir=self.save_manager.save_dir, parent=self)
         self.news_dialog = None
         self._was_tutorial_active = True
@@ -436,6 +439,7 @@ class MainWindow(QMainWindow):
 
         # UI 변경 감지용 캐시 (매 100ms CSS/텍스트 재파싱 차단)
         self._last_ai_badge = ""
+        self._last_ng_badge_sig: tuple | None = None
         self._last_tokens_str = ""
         self._last_cmd_str = ""
         self._last_sec_str = ""
@@ -515,8 +519,12 @@ class MainWindow(QMainWindow):
         status, data = self.save_manager.load_auto()
         if status == "SUCCESS" and data:
             self.game_state.from_dict(data)
+            if not self.game_state.is_ending_locked:
+                self.console_widget.start_boot_sequence()
         elif status == "RECOVERED_FROM_BACKUP" and data:
             self.game_state.from_dict(data)
+            if not self.game_state.is_ending_locked:
+                self.console_widget.start_boot_sequence()
             QMessageBox.information(
                 self,
                 "세이브 데이터 자동 복구",
@@ -530,6 +538,7 @@ class MainWindow(QMainWindow):
             )
             self.save_manager.clear_all_saves()
             self.game_state.reset_state(emit_signal=False, preserve_endings=True)
+            self.console_widget.start_boot_sequence()
 
     def _on_autosave_tick(self):
         ok, msg = self.save_manager.save_auto(self.game_state.to_dict())
@@ -573,7 +582,7 @@ class MainWindow(QMainWindow):
         top_bar.setStyleSheet("background-color: #161b22; border-bottom: 1px solid #30363d;")
         top_layout = QHBoxLayout(top_bar)
         top_layout.setContentsMargins(16, 6, 16, 6)
-        top_layout.setSpacing(14)
+        top_layout.setSpacing(12)
 
         ai_badge_frame = QFrame()
         ai_badge_frame.setStyleSheet("""
@@ -602,6 +611,20 @@ class MainWindow(QMainWindow):
         """)
         badge_layout.addWidget(pulse_dot)
         badge_layout.addWidget(self.lbl_ai_badge)
+
+        # 다회차(NG+) 루프 특전 배지 (Lv.1 이상 달성 시 노출)
+        self.lbl_ng_badge = QLabel("")
+        self.lbl_ng_badge.setStyleSheet("""
+            background-color: #241833;
+            color: #e2c5ff;
+            border: 1px solid #a371f7;
+            border-radius: 12px;
+            padding: 3px 9px;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 11px;
+            font-weight: bold;
+        """)
+        self.lbl_ng_badge.hide()
 
         self.lbl_tokens = QLabel("0 Token")
         self.lbl_tokens.setStyleSheet("""
@@ -659,6 +682,7 @@ class MainWindow(QMainWindow):
         rates_vbox.addLayout(sec_row)
 
         top_layout.addWidget(ai_badge_frame)
+        top_layout.addWidget(self.lbl_ng_badge)
         top_layout.addWidget(self.lbl_tokens)
         top_layout.addStretch()
         top_layout.addWidget(rates_box)
@@ -862,6 +886,7 @@ class MainWindow(QMainWindow):
         self.game_state.record_ending(ending_id)
         self.save_manager.save_unlocked_endings(list(self.game_state.unlocked_endings))
         self.save_manager.save_auto(self.game_state.to_dict())
+        self._update_ui()
 
     def _on_console_load_branch(self, slot: int):
         ok, result = self.save_manager.load_branch(slot)
@@ -883,6 +908,7 @@ class MainWindow(QMainWindow):
         if not self.news_timer.isActive():
             self.news_timer.start(45000)
         self._sync_bottom_right_panel(force=True)
+        self._update_ui()
 
     def _on_tick(self):
         self.game_state.add_passive_tokens(0.1)
@@ -896,11 +922,13 @@ class MainWindow(QMainWindow):
 
         if is_tut:
             upg_map = {u["id"]: u["purchased"] for u in self.game_state.upgrades[:4]}
+            ng_lvl = self.game_state.get_ng_plus_level() if hasattr(self.game_state, "get_ng_plus_level") else 0
             tut_sig = (
                 bool(upg_map.get("tut_buffer", False)),
                 bool(upg_map.get("tut_act_key", False)),
                 bool(upg_map.get("tut_pas_pc", False)),
                 self.game_state.tokens >= 1,
+                ng_lvl,
             )
             if not force and self._was_tutorial_active and tut_sig == self._last_tut_step_sig:
                 return
@@ -930,9 +958,13 @@ class MainWindow(QMainWindow):
                     "붉은색(액티브): 입력 지연 단축·효율 / 녹색(패시브): 기본·자동 토큰 생산량 증가"
                 )
             else:
+                if ng_lvl >= 3:
+                    sub_msg = f"[NG+ Lv.{ng_lvl}] 완료 즉시 Chap 1부터 조기 관제탑 프로토콜이 가동됩니다!"
+                else:
+                    sub_msg = "튜토리얼을 마치고 본격적인 AI 개발 스토리가 시작됩니다."
                 self.mini_news_ticker.set_guide_items(
                     "[4/4] 6 Token을 모아 [AI 개발 착수]를 클릭하세요!",
-                    "튜토리얼을 마치고 본격적인 AI 개발 스토리가 시작됩니다."
+                    sub_msg
                 )
             self._was_tutorial_active = True
         else:
@@ -945,6 +977,24 @@ class MainWindow(QMainWindow):
                 self.mini_news_ticker.set_initial_items(self.game_state.news_history)
                 self._update_unread_badge(self.game_state.unread_news_count)
                 self._was_tutorial_active = False
+
+    def _update_ng_badge(self):
+        gs = self.game_state
+        lvl = gs.get_ng_plus_level() if hasattr(gs, "get_ng_plus_level") else 0
+        mult = gs.get_ng_plus_multiplier() if hasattr(gs, "get_ng_plus_multiplier") else 1.0
+        unlock_ch = gs.get_supervisor_unlock_chapter() if hasattr(gs, "get_supervisor_unlock_chapter") else 4
+        sig = (lvl, mult, unlock_ch)
+        if self._last_ng_badge_sig == sig:
+            return
+        self._last_ng_badge_sig = sig
+
+        if lvl <= 0:
+            self.lbl_ng_badge.hide()
+            return
+
+        self.lbl_ng_badge.setText(f"NG+ Lv.{lvl} · x{mult:.2f}")
+        self.lbl_ng_badge.setToolTip(gs.get_ng_plus_summary())
+        self.lbl_ng_badge.show()
 
     def _update_rate_badges(self):
         buff = self.game_state.active_news_buff
@@ -960,7 +1010,6 @@ class MainWindow(QMainWindow):
                 buff.get("summary", ""),
             )
 
-        # 버프 상태/초 단위가 그대로면 CSS 재파싱 생략
         if self._last_buff_sig == buff_sig:
             return
         self._last_buff_sig = buff_sig
@@ -983,7 +1032,7 @@ class MainWindow(QMainWindow):
         icon_char = "▲" if is_pos else "▼"
         sign = "+" if val >= 0 else "-"
         abs_val = abs(val)
-        val_str = f"{sign}{int(abs_val)}%" if mode == "percent" else f"{sign}{format_number(abs_val)}"
+        val_str = f"{sign}{int(abs_val)}%" if mode == "percent" else f"{sign}{format_rate(abs_val)}"
 
         if is_pos:
             tag_bg, tag_bd, tag_fg = "#12261e", "#2ea043", "#7ee787"
@@ -1038,17 +1087,19 @@ class MainWindow(QMainWindow):
             self._last_ai_badge = badge_txt
             self.lbl_ai_badge.setText(badge_txt)
 
+        self._update_ng_badge()
+
         tok_txt = f"{format_number(gs.tokens)} Token"
         if tok_txt != self._last_tokens_str:
             self._last_tokens_str = tok_txt
             self.lbl_tokens.setText(tok_txt)
 
-        cmd_txt = f"{format_number(gs.effective_tokens_per_command)} Tk/Command"
+        cmd_txt = f"{format_rate(gs.effective_tokens_per_command)} Tk/Command"
         if cmd_txt != self._last_cmd_str:
             self._last_cmd_str = cmd_txt
             self.lbl_cmd_rate.setText(cmd_txt)
 
-        sec_txt = f"{format_number(gs.effective_tokens_per_sec)} Tk/s"
+        sec_txt = f"{format_rate(gs.effective_tokens_per_sec)} Tk/s"
         if sec_txt != self._last_sec_str:
             self._last_sec_str = sec_txt
             self.lbl_sec_rate.setText(sec_txt)

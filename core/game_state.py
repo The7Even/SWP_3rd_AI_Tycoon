@@ -5,6 +5,7 @@ import random
 from datetime import datetime, timedelta
 from PyQt6.QtCore import QObject, pyqtSignal
 from core.number_format import format_number
+from core.resource_path import resource_path
 
 
 class GameState(QObject):
@@ -62,6 +63,7 @@ class GameState(QObject):
     NODE_DEX_UNLOCK_MAP = {
         "ch1_start": "col_dorm_rig",
         "ch2_start": "col_korean_patch",
+        "ch2_hw_rtx2070": "col_rtx2070",
         "ch2_hw_rtx3060": "col_rtx2070",
         "ch3_start": "col_official_name",
         "ch3_neu_demo": "col_first_demo",
@@ -193,10 +195,10 @@ class GameState(QObject):
         story_events_path: str = os.path.join("data", "story_events.json")
     ):
         super().__init__()
-        self.upgrades_path = upgrades_path
-        self.endings_path = endings_path
-        self.news_path = news_path
-        self.story_events_path = story_events_path
+        self.upgrades_path = resource_path(upgrades_path)
+        self.endings_path = resource_path(endings_path)
+        self.news_path = resource_path(news_path)
+        self.story_events_path = resource_path(story_events_path)
 
         self.base_upgrades = self._load_upgrades_from_json()
         self.ENDINGS_CATALOG, self.ENDING_SCRIPTS = self._load_endings_from_json()
@@ -292,7 +294,7 @@ class GameState(QObject):
         self.ai_name: str = "Proto-AI"
         self.ai_named: bool = False
 
-        # Chap 4+ 관제탑(Supervisor) 액티브 시스템 상태
+        # Chap 4+ (NG+ 조기 해금) 관제탑(Supervisor) 액티브 시스템 상태
         self.gradient_buffer: float = 0.0
         self.buffer_capacity_sec: float = 30.0
         self.harvest_bonus_mult: float = 0.0
@@ -439,10 +441,17 @@ class GameState(QObject):
             self.command_tier_changed.emit(self.command_tier)
             self.unread_news_changed.emit(self.unread_news_count)
 
-    # ---------------- Chap 4+ 관제탑(Supervisor) 액티브 시스템 ----------------
+    # ---------------- Chap 4+ (NG+ 조기 해금) 관제탑(Supervisor) 액티브 시스템 ----------------
     @property
     def is_supervisor_mode(self) -> bool:
-        return any(u["id"] == "ch4_start" and u.get("purchased", False) for u in self.upgrades)
+        purchased_ids = {u["id"] for u in self.upgrades if u.get("purchased", False)}
+        if "ch1_start" not in purchased_ids:
+            return False
+        return self.get_current_chapter() >= self.get_supervisor_unlock_chapter()
+
+    def _get_supervisor_base_tps(self) -> float:
+        """조기 관제(Chap 1~2)에서 패시브가 0이거나 작을 때도 현재 스펙에 비례해 버퍼가 차도록 보정"""
+        return max(1.0, self.effective_tokens_per_sec, self.effective_tokens_per_command * 0.35)
 
     @property
     def active_bottleneck_count(self) -> int:
@@ -461,7 +470,7 @@ class GameState(QObject):
 
     @property
     def buffer_max_capacity(self) -> float:
-        base_tps = max(10.0, self.effective_tokens_per_sec)
+        base_tps = self._get_supervisor_base_tps()
         return base_tps * self.buffer_capacity_sec
 
     @property
@@ -722,7 +731,7 @@ class GameState(QObject):
             .replace("{ai_version}", self.get_ai_version())
         )
 
-    # ---------------- 지속형 버프 반영 최종 연산량 계산 ----------------
+    # ---------------- 지속형 버프 및 다회차(NG+) 반영 최종 연산량 계산 ----------------
     def _calc_buffed_stat(self, base_value: float, target_name: str) -> float:
         buff = self.active_news_buff
         if not buff or buff.get("target") != target_name:
@@ -739,7 +748,7 @@ class GameState(QObject):
 
     @property
     def effective_tokens_per_command(self) -> float:
-        base = max(1.0, self.tokens_per_command)
+        base = max(1.0, self.tokens_per_command) * self.get_ng_plus_multiplier()
         eff = self._calc_buffed_stat(base, "command_rate")
         return max(1.0, eff) if base >= 1.0 else eff
 
@@ -747,12 +756,14 @@ class GameState(QObject):
     def effective_tokens_per_sec(self) -> float:
         if self.tokens_per_sec <= 0:
             return 0.0
-        return self._calc_buffed_stat(self.tokens_per_sec, "passive_rate")
+        base = self.tokens_per_sec * self.get_ng_plus_multiplier()
+        return self._calc_buffed_stat(base, "passive_rate")
 
-    # ---------------- 엔딩 / 설정 동기화 ----------------
+    # ---------------- 엔딩 / 다회차(NG+) / 설정 동기화 ----------------
     def sync_persistent_endings(self, ending_ids: list[str]):
         valid_ids = {str(x) for x in ending_ids} & self.VALID_ENDING_IDS
         self.unlocked_endings.update(valid_ids)
+        self._recalculate_ai_activities()
         self.state_changed.emit()
 
     def record_ending(self, ending_id: str):
@@ -760,6 +771,7 @@ class GameState(QObject):
             self.unlocked_endings.add(ending_id)
         self.is_ending_locked = True
         self.active_news_buff = None
+        self._recalculate_ai_activities()
         self.state_changed.emit()
 
     def get_basic_ending_count(self) -> int:
@@ -767,6 +779,25 @@ class GameState(QObject):
 
     def has_all_four_endings(self) -> bool:
         return self.BASIC_ENDING_IDS.issubset(self.unlocked_endings)
+
+    def get_ng_plus_level(self) -> int:
+        return min(4, self.get_basic_ending_count())
+
+    def get_ng_plus_multiplier(self) -> float:
+        """엔딩 1개당 +15% 영구 생산량 보너스 (0개=x1.00 ~ 4개=x1.60)"""
+        return round(1.0 + 0.15 * self.get_ng_plus_level(), 2)
+
+    def get_supervisor_unlock_chapter(self) -> int:
+        """0개=Chap 4, 1개=Chap 3, 2개=Chap 2, 3~4개=Chap 1부터 관제탑 조기 해금"""
+        return max(1, 4 - self.get_ng_plus_level())
+
+    def get_ng_plus_summary(self) -> str:
+        lvl = self.get_ng_plus_level()
+        if lvl <= 0:
+            return "초회차 진행 중 (엔딩 달성 시 다음 회차부터 관제탑 조기 해금 및 +15%씩 보너스 개방)"
+        unlock_ch = self.get_supervisor_unlock_chapter()
+        bonus_pct = int(round((self.get_ng_plus_multiplier() - 1.0) * 100))
+        return f"NG+ Lv.{lvl} 활성 · Chap {unlock_ch}부터 관제탑 조기 가동 · 모든 토큰 생산량 +{bonus_pct}%"
 
     def set_command_tier(self, tier: int):
         clamped = max(1, min(4, int(tier)))
@@ -802,6 +833,7 @@ class GameState(QObject):
             "upgrade_progress": f"{purchased_cnt}/{total_upgs}",
             "dex_progress": f"{dex_unlocked}/{dex_total}",
             "unlocked_endings": sorted(self.unlocked_endings & self.VALID_ENDING_IDS),
+            "ng_plus_level": self.get_ng_plus_level(),
             "is_ending_locked": self.is_ending_locked,
         }
 
@@ -862,11 +894,12 @@ class GameState(QObject):
         if isinstance(data.get("specs"), dict):
             self.specs.update(data["specs"])
 
-        purchased_ids = set(data.get("purchased_upgrades", []))
+        purchased_ids = set(data.get("purchased_upgrades", data.get("purchased_ids", [])))
         for u in self.upgrades:
             u["purchased"] = (u["id"] in purchased_ids)
 
-        unlocked_dex_ids = set(data.get("unlocked_encyclopedia", ["col_hello_world"]))
+        raw_dex = data.get("unlocked_encyclopedia", data.get("unlocked_dex_ids", ["col_hello_world"]))
+        unlocked_dex_ids = set(raw_dex) | {"col_hello_world"}
         for pid in purchased_ids:
             mapped_dex = self.NODE_DEX_UNLOCK_MAP.get(pid)
             if mapped_dex:
@@ -1112,12 +1145,12 @@ class GameState(QObject):
             self.tokens += eff_sec * dt_sec
             changed = True
 
-        # Chap 4+ 관제탑 버퍼 충전(과부하 개수별 감쇠 반영) 및 Q/W/E 부하 시뮬레이션
+        # Chap 4+ (NG+ 조기 해금) 관제탑 버퍼 충전 및 Q/W/E 부하 시뮬레이션
         if self.is_supervisor_mode:
             cap = self.buffer_max_capacity
             charge_eff = self.get_buffer_charge_efficiency()
             if self.gradient_buffer < cap and charge_eff > 0.0:
-                charge_rate = max(10.0, eff_sec) * charge_eff
+                charge_rate = self._get_supervisor_base_tps() * charge_eff
                 if self.active_news_buff and self.active_news_buff.get("is_positive", False):
                     charge_rate *= 1.5
                 self.gradient_buffer = min(cap, self.gradient_buffer + charge_rate * dt_sec)
