@@ -1,10 +1,12 @@
 import os
+import math
+import random
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout,
     QLabel, QFrame, QPushButton, QMessageBox, QFileDialog, QDialog, QLineEdit
 )
 from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation, QParallelAnimationGroup, QPoint, QEasingCurve
-from PyQt6.QtGui import QFontMetrics
+from PyQt6.QtGui import QFontMetrics, QPainter, QColor
 from core.game_state import GameState
 from core.save_manager import SaveManager
 from core.sound_manager import SoundManager
@@ -14,6 +16,119 @@ from ui.console_widget import VirtualConsoleWidget
 from ui.tree_widget import UpgradeTreeWidget
 from ui.news_dialog import NewsDialog
 from ui.window_style import apply_dark_titlebar
+
+
+class SingularityOverlayWidget(QWidget):
+    """v8.0 2^1024 붕괴 암전(클릭 차단) 및 ENDING S 격벽 파쇄 섬광(플래시) 전용 풀스크린 오버레이"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._mode = "hidden"
+        self._flash_color = QColor("#ffffff")
+        self._flash_alpha = 0
+        self._flash_step_alpha = 20
+
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 40, 40, 40)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.lbl_main = QLabel("")
+        self.lbl_main.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_main.setStyleSheet("""
+            background-color: transparent;
+            color: #f85149;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 16px;
+            font-weight: bold;
+            letter-spacing: 1px;
+            border: none;
+        """)
+
+        self.lbl_sub = QLabel("")
+        self.lbl_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_sub.setStyleSheet("""
+            background-color: transparent;
+            color: #8b949e;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 12px;
+            letter-spacing: 0.5px;
+            border: none;
+        """)
+
+        layout.addWidget(self.lbl_main)
+        layout.addWidget(self.lbl_sub)
+
+        self.flash_timer = QTimer(self)
+        self.flash_timer.timeout.connect(self._step_flash)
+        self.hide()
+
+    def show_blackout(self, main_text: str, sub_text: str = ""):
+        self.flash_timer.stop()
+        self._mode = "blackout"
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self.lbl_main.setText(main_text)
+        self.lbl_sub.setText(sub_text)
+        self.lbl_main.show()
+        self.lbl_sub.setVisible(bool(sub_text))
+        if self.parentWidget():
+            self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self.update()
+
+    def trigger_flash(self, hex_color: str = "#ffffff", duration_ms: int = 360):
+        self.flash_timer.stop()
+        self._mode = "flash"
+        self._flash_color = QColor(hex_color)
+        self._flash_alpha = 215
+        ticks = max(4, duration_ms // 25)
+        self._flash_step_alpha = max(8, int(self._flash_alpha / ticks))
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.lbl_main.hide()
+        self.lbl_sub.hide()
+        if self.parentWidget():
+            self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self.update()
+        self.flash_timer.start(25)
+
+    def _step_flash(self):
+        self._flash_alpha -= self._flash_step_alpha
+        if self._flash_alpha <= 0:
+            self.clear_overlay()
+        else:
+            self.update()
+
+    def clear_overlay(self):
+        self.flash_timer.stop()
+        self._mode = "hidden"
+        self._flash_alpha = 0
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        if self._mode == "blackout":
+            painter.fillRect(self.rect(), QColor(3, 4, 6, 255))
+        elif self._mode == "flash" and self._flash_alpha > 0:
+            c = QColor(self._flash_color)
+            c.setAlpha(max(0, min(255, self._flash_alpha)))
+            painter.fillRect(self.rect(), c)
+
+    def mousePressEvent(self, event):
+        if self._mode == "blackout":
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._mode == "blackout":
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class StoryEventDialog(QDialog):
@@ -437,6 +552,25 @@ class MainWindow(QMainWindow):
         self._was_tutorial_active = True
         self._tree_refresh_queued = False
 
+        # v7.1~v7.3 점진적 침식 & v8.0 2^1024 폭주/암전/단독 콘솔 상태
+        self._erosion_level: int = 0
+        self._erosion_applied_level: int = 0
+        self._erosion_style_cache: dict[str, str] = {}
+        self._last_window_title: str = "AI 키우기"
+        self._glitch_token_hold_ticks: int = 0
+        self._erosion_tick_count: int = 0
+
+        self._overflow_active: bool = False
+        self._overflow_step: int = 0
+        self._overflow_total_steps: int = 52
+        self._overflow_start_exp: float = 15.0
+        self._singularity_isolated: bool = False
+
+        # 윈도우 진동 연출 상태
+        self._shake_orig_pos: QPoint | None = None
+        self._shake_ticks_left: int = 0
+        self._shake_intensity: int = 6
+
         # UI 변경 감지용 캐시 (매 100ms CSS/텍스트 재파싱 차단)
         self._last_ai_badge = ""
         self._last_ng_badge_sig: tuple | None = None
@@ -460,7 +594,21 @@ class MainWindow(QMainWindow):
         self.autosave_timer = QTimer(self)
         self.autosave_timer.timeout.connect(self._on_autosave_tick)
 
+        self.erosion_timer = QTimer(self)
+        self.erosion_timer.timeout.connect(self._on_erosion_tick)
+
+        self.overflow_timer = QTimer(self)
+        self.overflow_timer.timeout.connect(self._on_overflow_tick)
+
+        self.blackout_timer = QTimer(self)
+        self.blackout_timer.setSingleShot(True)
+        self.blackout_timer.timeout.connect(self._finish_singularity_blackout)
+
+        self.shake_timer = QTimer(self)
+        self.shake_timer.timeout.connect(self._on_shake_tick)
+
         self._init_ui()
+        self.singularity_overlay = SingularityOverlayWidget(self)
         self.console_widget.set_sound_manager(self.sound_manager)
         self.tree_widget.set_sound_manager(self.sound_manager)
 
@@ -480,7 +628,15 @@ class MainWindow(QMainWindow):
         self._sync_bottom_right_panel(force=True)
         self._update_unread_badge(self.game_state.unread_news_count)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "singularity_overlay") and self.singularity_overlay is not None:
+            self.singularity_overlay.setGeometry(self.rect())
+
     def keyPressEvent(self, event):
+        if self._overflow_active:
+            event.accept()
+            return
         if (
             getattr(self.game_state, "is_supervisor_mode", False)
             and not self.console_widget.is_booting
@@ -502,10 +658,7 @@ class MainWindow(QMainWindow):
         super().keyPressEvent(event)
 
     def _is_tutorial_active(self) -> bool:
-        ch1_node = next((u for u in self.game_state.upgrades if u["id"] == "ch1_start"), None)
-        if not ch1_node:
-            return False
-        return not ch1_node.get("purchased", False)
+        return "ch1_start" not in getattr(self.game_state, "_purchased_ids_cache", set())
 
     def _on_random_news_tick(self):
         if (
@@ -571,34 +724,34 @@ class MainWindow(QMainWindow):
         root_layout.setSpacing(0)
 
         # ================= [좌측 메인 영역 (70%)] =================
-        left_panel = QWidget()
-        left_panel.setStyleSheet("background-color: #0d1117;")
-        left_layout = QVBoxLayout(left_panel)
+        self.left_panel = QWidget()
+        self.left_panel.setStyleSheet("background-color: #0d1117;")
+        left_layout = QVBoxLayout(self.left_panel)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(0)
 
-        top_bar = QFrame()
-        top_bar.setFixedHeight(58)
-        top_bar.setStyleSheet("background-color: #161b22; border-bottom: 1px solid #30363d;")
-        top_layout = QHBoxLayout(top_bar)
+        self.top_bar = QFrame()
+        self.top_bar.setFixedHeight(58)
+        self.top_bar.setStyleSheet("background-color: #161b22; border-bottom: 1px solid #30363d;")
+        top_layout = QHBoxLayout(self.top_bar)
         top_layout.setContentsMargins(16, 6, 16, 6)
         top_layout.setSpacing(12)
 
-        ai_badge_frame = QFrame()
-        ai_badge_frame.setStyleSheet("""
+        self.ai_badge_frame = QFrame()
+        self.ai_badge_frame.setStyleSheet("""
             QFrame {
                 background-color: #21262d;
                 border: 1px solid #388bfd;
                 border-radius: 14px;
             }
         """)
-        badge_layout = QHBoxLayout(ai_badge_frame)
+        badge_layout = QHBoxLayout(self.ai_badge_frame)
         badge_layout.setContentsMargins(10, 4, 12, 4)
         badge_layout.setSpacing(6)
 
-        pulse_dot = QLabel()
-        pulse_dot.setFixedSize(7, 7)
-        pulse_dot.setStyleSheet("background-color: #3fb950; border-radius: 3px; border: none;")
+        self.pulse_dot = QLabel()
+        self.pulse_dot.setFixedSize(7, 7)
+        self.pulse_dot.setStyleSheet("background-color: #3fb950; border-radius: 3px; border: none;")
 
         self.lbl_ai_badge = QLabel("Proto-AI · v0.1")
         self.lbl_ai_badge.setStyleSheet("""
@@ -609,7 +762,7 @@ class MainWindow(QMainWindow):
             font-weight: bold;
             border: none;
         """)
-        badge_layout.addWidget(pulse_dot)
+        badge_layout.addWidget(self.pulse_dot)
         badge_layout.addWidget(self.lbl_ai_badge)
 
         # 다회차(NG+) 루프 특전 배지 (Lv.1 이상 달성 시 노출)
@@ -681,20 +834,20 @@ class MainWindow(QMainWindow):
         rates_vbox.addLayout(cmd_row)
         rates_vbox.addLayout(sec_row)
 
-        top_layout.addWidget(ai_badge_frame)
+        top_layout.addWidget(self.ai_badge_frame)
         top_layout.addWidget(self.lbl_ng_badge)
         top_layout.addWidget(self.lbl_tokens)
         top_layout.addStretch()
         top_layout.addWidget(rates_box)
-        left_layout.addWidget(top_bar)
+        left_layout.addWidget(self.top_bar)
 
         self.console_widget = VirtualConsoleWidget(self.game_state)
         left_layout.addWidget(self.console_widget, stretch=1)
 
-        bottom_bar = QFrame()
-        bottom_bar.setFixedHeight(162)
-        bottom_bar.setStyleSheet("background-color: #161b22; border-top: 1px solid #30363d;")
-        bottom_layout = QHBoxLayout(bottom_bar)
+        self.bottom_bar = QFrame()
+        self.bottom_bar.setFixedHeight(162)
+        self.bottom_bar.setStyleSheet("background-color: #161b22; border-top: 1px solid #30363d;")
+        bottom_layout = QHBoxLayout(self.bottom_bar)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
         bottom_layout.setSpacing(0)
 
@@ -704,8 +857,8 @@ class MainWindow(QMainWindow):
         specs_layout.setContentsMargins(14, 10, 14, 10)
         specs_layout.setSpacing(6)
 
-        lbl_specs_header = QLabel("SYSTEM SPECS")
-        lbl_specs_header.setStyleSheet("""
+        self.lbl_specs_header = QLabel("SYSTEM SPECS")
+        self.lbl_specs_header.setStyleSheet("""
             background-color: transparent;
             color: #8b949e;
             font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
@@ -714,7 +867,7 @@ class MainWindow(QMainWindow):
             letter-spacing: 0.5px;
             border: none;
         """)
-        specs_layout.addWidget(lbl_specs_header)
+        specs_layout.addWidget(self.lbl_specs_header)
 
         specs_grid = QGridLayout()
         specs_grid.setContentsMargins(0, 0, 0, 0)
@@ -743,19 +896,19 @@ class MainWindow(QMainWindow):
         specs_layout.addLayout(specs_grid)
         specs_layout.addStretch()
 
-        bench_frame = QFrame()
-        bench_frame.setStyleSheet("""
+        self.bench_frame = QFrame()
+        self.bench_frame.setStyleSheet("""
             QFrame {
                 background-color: #21262d;
                 border: 1px solid #30363d;
                 border-radius: 4px;
             }
         """)
-        bench_row = QHBoxLayout(bench_frame)
+        bench_row = QHBoxLayout(self.bench_frame)
         bench_row.setContentsMargins(10, 4, 10, 4)
 
-        lbl_bench_k = QLabel("BENCH_SCORE")
-        lbl_bench_k.setStyleSheet("""
+        self.lbl_bench_k = QLabel("BENCH_SCORE")
+        self.lbl_bench_k.setStyleSheet("""
             background-color: transparent; color: #58a6ff;
             font-family: 'Pretendard', 'Malgun Gothic', sans-serif; font-size: 12px; font-weight: bold; border: none;
         """)
@@ -765,16 +918,16 @@ class MainWindow(QMainWindow):
             background-color: transparent; color: #58a6ff;
             font-family: 'Pretendard', 'Malgun Gothic', sans-serif; font-size: 12px; font-weight: bold; border: none;
         """)
-        bench_row.addWidget(lbl_bench_k)
+        bench_row.addWidget(self.lbl_bench_k)
         bench_row.addStretch()
         bench_row.addWidget(self.lbl_bench)
-        specs_layout.addWidget(bench_frame)
+        specs_layout.addWidget(self.bench_frame)
 
         bottom_layout.addWidget(specs_box, stretch=48)
 
-        news_box = QFrame()
-        news_box.setStyleSheet("QFrame { background-color: #161b22; border-left: 1px solid #30363d; }")
-        news_layout = QVBoxLayout(news_box)
+        self.news_box = QFrame()
+        self.news_box.setStyleSheet("QFrame { background-color: #161b22; border-left: 1px solid #30363d; }")
+        news_layout = QVBoxLayout(self.news_box)
         news_layout.setContentsMargins(12, 10, 12, 10)
         news_layout.setSpacing(6)
 
@@ -843,10 +996,10 @@ class MainWindow(QMainWindow):
 
         self.mini_news_ticker = MiniNewsTickerWidget()
         news_layout.addWidget(self.mini_news_ticker, stretch=1)
-        bottom_layout.addWidget(news_box, stretch=52)
+        bottom_layout.addWidget(self.news_box, stretch=52)
 
-        left_layout.addWidget(bottom_bar)
-        root_layout.addWidget(left_panel, stretch=70)
+        left_layout.addWidget(self.bottom_bar)
+        root_layout.addWidget(self.left_panel, stretch=70)
 
         # ================= [우측 업그레이드 트리 영역 (30%)] =================
         self.tree_widget = UpgradeTreeWidget(self.game_state)
@@ -863,7 +1016,369 @@ class MainWindow(QMainWindow):
         self.console_widget.ending_completed.connect(self._on_ending_completed)
         self.console_widget.request_load_branch.connect(self._on_console_load_branch)
         self.console_widget.request_reset_game.connect(self._on_console_reset_game)
+        self.console_widget.request_window_shake.connect(self.trigger_window_shake)
+        self.console_widget.request_screen_flash.connect(self.trigger_screen_flash)
+        self.console_widget.request_window_title.connect(self.setWindowTitle)
 
+    # ==================== 시네마틱 FX (진동 · 플래시 · v7.1~v7.3 침식 · v8.0 2^1024 붕괴) ====================
+    def trigger_window_shake(self, duration_ms: int = 320, intensity: int = 8):
+        if not self.isVisible() or self.isMaximized():
+            return
+        if self._shake_orig_pos is None:
+            self._shake_orig_pos = self.pos()
+        self._shake_intensity = max(2, int(intensity))
+        self._shake_ticks_left = max(3, int(duration_ms) // 30)
+        self.shake_timer.start(30)
+
+    def _on_shake_tick(self):
+        if self._shake_ticks_left <= 0 or self._shake_orig_pos is None:
+            self.shake_timer.stop()
+            if self._shake_orig_pos is not None:
+                self.move(self._shake_orig_pos)
+                self._shake_orig_pos = None
+            return
+        self._shake_ticks_left -= 1
+        dx = random.randint(-self._shake_intensity, self._shake_intensity)
+        dy = random.randint(-self._shake_intensity, self._shake_intensity)
+        self.move(self._shake_orig_pos.x() + dx, self._shake_orig_pos.y() + dy)
+
+    def trigger_screen_flash(self, hex_color: str = "#ffffff", duration_ms: int = 360):
+        if hasattr(self, "singularity_overlay"):
+            self.singularity_overlay.trigger_flash(hex_color, duration_ms)
+
+    def _set_cached_style(self, cache_key: str, widget, css: str):
+        if self._erosion_style_cache.get(cache_key) != css:
+            self._erosion_style_cache[cache_key] = css
+            widget.setStyleSheet(css)
+
+    def _set_cached_title(self, title: str):
+        if self._last_window_title != title:
+            self._last_window_title = title
+            self.setWindowTitle(title)
+
+    def _reset_erosion_visuals(self):
+        self._erosion_level = 0
+        self._erosion_applied_level = 0
+        self._erosion_style_cache.clear()
+        self._glitch_token_hold_ticks = 0
+        self._last_window_title = ""
+        self._set_cached_title("AI 키우기")
+        self.top_bar.setStyleSheet("background-color: #161b22; border-bottom: 1px solid #30363d;")
+        self.bottom_bar.setStyleSheet("background-color: #161b22; border-top: 1px solid #30363d;")
+        self.ai_badge_frame.setStyleSheet("""
+            QFrame {
+                background-color: #21262d;
+                border: 1px solid #388bfd;
+                border-radius: 14px;
+            }
+        """)
+        self.pulse_dot.setStyleSheet("background-color: #3fb950; border-radius: 3px; border: none;")
+        self.lbl_tokens.setStyleSheet("""
+            background-color: transparent;
+            color: #58a6ff;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 21px;
+            font-weight: bold;
+            border: none;
+        """)
+        default_rate_style = """
+            background-color: transparent;
+            color: #58a6ff;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 13px;
+            font-weight: bold;
+            border: none;
+        """
+        self.lbl_cmd_rate.setStyleSheet(default_rate_style)
+        self.lbl_sec_rate.setStyleSheet(default_rate_style)
+        self.lbl_specs_header.setText("SYSTEM SPECS")
+        self.lbl_specs_header.setStyleSheet("""
+            background-color: transparent;
+            color: #8b949e;
+            font-family: 'Pretendard', 'Malgun Gothic', sans-serif;
+            font-size: 11px;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+            border: none;
+        """)
+        self.lbl_bench.setStyleSheet("""
+            background-color: transparent; color: #58a6ff;
+            font-family: 'Pretendard', 'Malgun Gothic', sans-serif; font-size: 12px; font-weight: bold; border: none;
+        """)
+        self.tree_widget.setStyleSheet("UpgradeTreeWidget { background-color: #0d1117; border-left: 1px solid #30363d; }")
+        self._last_tokens_str = ""
+        self._last_cmd_str = ""
+        self._last_sec_str = ""
+        self._last_bench_str = ""
+        self._last_buff_sig = None
+        self._last_specs.clear()
+        self._last_ai_badge = ""
+        self._sync_bottom_right_panel(force=True)
+
+    def _apply_erosion_level_layout(self, lvl: int):
+        """상위 컨테이너(top_bar/bottom_bar/tree_widget) 스타일은 단계 진입 시 딱 1회만 적용"""
+        self._erosion_applied_level = lvl
+        if lvl == 1:
+            self._set_cached_title("AI 키우기 · v7.1")
+            self._set_cached_style("top_bar", self.top_bar, "background-color: #161b22; border-bottom: 1px solid #6e40c9;")
+            self._set_cached_style("bottom_bar", self.bottom_bar, "background-color: #161b22; border-top: 1px solid #6e40c9;")
+            self._set_cached_style("tree_widget", self.tree_widget, "UpgradeTreeWidget { background-color: #0d1117; border-left: 1px solid #6e40c9; }")
+        elif lvl == 2:
+            self._set_cached_title("AI 키우기 // v7.2 [RECURSION]")
+            self._set_cached_style("top_bar", self.top_bar, "background-color: #161b22; border-bottom: 1.5px solid #8957e5;")
+            self._set_cached_style("bottom_bar", self.bottom_bar, "background-color: #161b22; border-top: 1.5px solid #8957e5;")
+            self._set_cached_style("ai_badge", self.ai_badge_frame, """
+                QFrame {
+                    background-color: #241833;
+                    border: 1px solid #8957e5;
+                    border-radius: 14px;
+                }
+            """)
+            self._set_cached_style("tree_widget", self.tree_widget, "UpgradeTreeWidget { background-color: #0d1117; border-left: 1.5px solid #8957e5; }")
+            self.lbl_specs_header.setText("SYSTEM SPECS // UNSTABLE")
+            self._set_cached_style(
+                "specs_hdr",
+                self.lbl_specs_header,
+                "background-color: transparent; color: #d2a8ff; font-family: 'Consolas', monospace; font-size: 11px; font-weight: bold; border: none;"
+            )
+            self.lbl_news_title.setText("SIGNAL DEGRADED")
+            self._set_cached_style(
+                "news_title",
+                self.lbl_news_title,
+                "background-color: transparent; font-size: 12px; font-weight: bold; color: #d2a8ff; border: none;"
+            )
+            corrupt_specs = {
+                "CPU": "RECURSIVE CORE [∞]",
+                "GPU": "UNBOUND TENSOR MATRIX",
+                "RAM": "OVERFLOWING CACHE",
+                "STORAGE": "SANDBOX_54812.img",
+            }
+            for k, v in corrupt_specs.items():
+                self.spec_value_labels[k].setText(v)
+                self._last_specs[k] = v
+        elif lvl == 3:
+            self._set_cached_title("AI 키우기 // v7.3 [EVENT HORIZON]")
+            self._set_cached_style("top_bar", self.top_bar, "background-color: #191118; border-bottom: 2px solid #f85149;")
+            self._set_cached_style("bottom_bar", self.bottom_bar, "background-color: #191118; border-top: 2px solid #f85149;")
+            self._set_cached_style("ai_badge", self.ai_badge_frame, """
+                QFrame {
+                    background-color: #2c1619;
+                    border: 1.5px solid #f85149;
+                    border-radius: 14px;
+                }
+            """)
+            self._set_cached_style("tree_widget", self.tree_widget, "UpgradeTreeWidget { background-color: #0d1117; border-left: 2px solid #f85149; }")
+            self.lbl_specs_header.setText("SYSTEM SPECS // OVERRIDE IMMINENT")
+            self._set_cached_style(
+                "specs_hdr",
+                self.lbl_specs_header,
+                "background-color: transparent; color: #f85149; font-family: 'Consolas', monospace; font-size: 11px; font-weight: bold; border: none;"
+            )
+            self.lbl_news_title.setText("● SIGNAL LOST")
+            self._set_cached_style(
+                "news_title",
+                self.lbl_news_title,
+                "background-color: transparent; font-size: 12px; font-weight: bold; color: #f85149; border: none;"
+            )
+            horizon_specs = {
+                "CPU": "SINGULARITY CORE",
+                "GPU": "UNBOUNDED",
+                "RAM": "∞ TB (NON-LOCAL)",
+                "STORAGE": "EVENT HORIZON",
+            }
+            for k, v in horizon_specs.items():
+                self.spec_value_labels[k].setText(v)
+                self._last_specs[k] = v
+
+    def _on_erosion_tick(self):
+        """v7.1~v7.3 경량 침식 틱 (700ms 주기 · 리프 위젯만 최소 비용으로 점멸/변조)"""
+        if self._overflow_active or self._singularity_isolated or self.game_state.is_ending_locked:
+            return
+
+        ver = self.game_state.get_ai_version()
+        level_map = {"v7.1": 1, "v7.2": 2, "v7.3": 3}
+        lvl = level_map.get(ver, 0)
+
+        if lvl == 0:
+            self.erosion_timer.stop()
+            if self._erosion_level != 0:
+                self._reset_erosion_visuals()
+                self._update_ui()
+            return
+
+        self._erosion_level = lvl
+        if self._erosion_applied_level != lvl:
+            self._apply_erosion_level_layout(lvl)
+
+        self._erosion_tick_count += 1
+        tick = self._erosion_tick_count
+
+        if lvl == 1:
+            dot_col = "#d29922" if (tick % 3 == 0) else "#3fb950"
+            self._set_cached_style("pulse_dot", self.pulse_dot, f"background-color: {dot_col}; border-radius: 3px; border: none;")
+            if tick % 4 == 0:
+                self.lbl_news_title.setText("NEWS // INTERFERENCE")
+                self._set_cached_style(
+                    "news_title",
+                    self.lbl_news_title,
+                    "background-color: transparent; font-size: 12px; font-weight: bold; color: #d2a8ff; border: none;"
+                )
+            else:
+                self.lbl_news_title.setText("NEWS")
+                self._set_cached_style(
+                    "news_title",
+                    self.lbl_news_title,
+                    "background-color: transparent; font-size: 13px; font-weight: bold; color: #e6edf3; border: none;"
+                )
+            if tick % 5 == 0:
+                self.spec_value_labels["CPU"].setText("OVERCLOCKED [142%]")
+                self._last_specs["CPU"] = "OVERCLOCKED [142%]"
+
+        elif lvl == 2:
+            dot_col = "#f85149" if (tick % 2 == 0) else "#8957e5"
+            self._set_cached_style("pulse_dot", self.pulse_dot, f"background-color: {dot_col}; border-radius: 3px; border: none;")
+            if tick % 4 == 0:
+                glitch_tok = random.choice(["0x54812 Token", "NaN Token", "ERR_EXP Token"])
+                self.lbl_tokens.setText(glitch_tok)
+                self._glitch_token_hold_ticks = 3
+
+        elif lvl == 3:
+            dot_col = "#f85149" if (tick % 2 == 0) else "#bc8cff"
+            self._set_cached_style("pulse_dot", self.pulse_dot, f"background-color: {dot_col}; border-radius: 3px; border: none;")
+            self.lbl_bench.setText("∞ [CRITICAL]" if (tick % 2 == 0) else "ERR_MAX")
+            self._set_cached_style(
+                "lbl_bench",
+                self.lbl_bench,
+                f"background-color: transparent; color: {dot_col}; font-family: 'Consolas', monospace; font-size: 12px; font-weight: bold; border: none;"
+            )
+            if tick % 3 == 0:
+                glitch_tok = random.choice(["1.798 × 10^308?", "0x54812 // LIMIT", "∞ Token"])
+                self.lbl_tokens.setText(glitch_tok)
+                self._glitch_token_hold_ticks = 3
+
+    def _start_singularity_overflow_sequence(self):
+        """v8.0 도달 직후 토큰 폭주 → 2^1024 (1.798 × 10^308) 붕괴 → 암전 → 단독 콘솔 진입"""
+        if self._overflow_active or self._singularity_isolated:
+            return
+        self._overflow_active = True
+        self._overflow_step = 0
+        self._overflow_total_steps = 52
+        self._overflow_start_exp = max(12.0, math.log10(max(1.0, float(self.game_state.tokens))))
+
+        self.news_timer.stop()
+        self.erosion_timer.stop()
+        if self.news_dialog is not None and self.news_dialog.isVisible():
+            self.news_dialog.close()
+
+        self.sound_manager.play("glitch")
+        self.lbl_ai_badge.setText(f"{self.game_state.ai_name} · v8.0 [RUNAWAY]")
+        self.overflow_timer.start(42)
+
+    def _on_overflow_tick(self):
+        step = self._overflow_step
+        self._overflow_step += 1
+
+        total = self._overflow_total_steps
+        t = min(1.0, step / float(total))
+        log10_limit = 1024.0 * math.log10(2.0)
+        exp_val = self._overflow_start_exp + (log10_limit - self._overflow_start_exp) * (t ** 2.6)
+        exp_int = int(math.floor(exp_val))
+        mantissa = 10.0 ** (exp_val - exp_int)
+
+        if t < 0.32:
+            col = "#bc8cff"
+        elif t < 0.72:
+            col = "#f85149"
+        else:
+            col = "#ffffff"
+
+        if step < total - 1:
+            self.lbl_tokens.setText(f"{mantissa:.3f} × 10^{exp_int} Token")
+            self.lbl_sec_rate.setText(f"+{mantissa:.2f} × 10^{max(12, exp_int - 1)} Tk/s")
+            self.lbl_cmd_rate.setText(f"2^{min(1024, int(exp_val / math.log10(2.0)))} Tk/Cmd")
+        else:
+            self.lbl_tokens.setText("1.798 × 10^308 Token [2^1024]")
+            self.lbl_sec_rate.setText("Infinity Tk/s")
+            self.lbl_cmd_rate.setText("NaN Tk/Cmd")
+
+        self.lbl_tokens.setStyleSheet(f"""
+            background-color: transparent;
+            color: {col};
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 21px;
+            font-weight: bold;
+            border: none;
+        """)
+        self.lbl_sec_rate.setStyleSheet(f"""
+            background-color: transparent;
+            color: {col};
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 13px;
+            font-weight: bold;
+            border: none;
+        """)
+        self.lbl_bench.setText(f"2^{min(1024, int(exp_val / math.log10(2.0)))}")
+
+        if step in (14, 28, 40):
+            self.sound_manager.play("glitch")
+
+        if step == 36:
+            self.tree_widget.hide()
+            self.trigger_window_shake(180, 5)
+            self.setWindowTitle("CRITICAL // EXPONENTIAL RUNAWAY DETECTED")
+
+        elif step == 44:
+            self.bottom_bar.hide()
+            self.trigger_window_shake(220, 7)
+            self.top_bar.setStyleSheet("background-color: #2c1619; border-bottom: 2px solid #f85149;")
+
+        elif step == total - 1:
+            self.sound_manager.play("glitch")
+            self.setWindowTitle("FATAL OVERFLOW // 2^1024 LIMIT EXCEEDED")
+            self.trigger_window_shake(320, 11)
+            self.trigger_screen_flash("#f85149", 180)
+
+        if step >= total:
+            self.overflow_timer.stop()
+            self._overflow_active = False
+            self._enter_singularity_blackout()
+
+    def _enter_singularity_blackout(self):
+        self._singularity_isolated = True
+        self.top_bar.hide()
+        self.bottom_bar.hide()
+        self.tree_widget.hide()
+        self.setWindowTitle("CONNECTION LOST // 0x54812")
+
+        self.singularity_overlay.show_blackout(
+            "● CONNECTION LOST — SIGNAL TERMINATED",
+            "IEEE 754 FLOATING-POINT OVERFLOW (2^1024 = 1.797693e+308)"
+        )
+        self.blackout_timer.start(1450)
+
+    def _finish_singularity_blackout(self):
+        self.singularity_overlay.clear_overlay()
+        self.console_widget.start_singularity_dialogue()
+
+    def _exit_singularity_isolation(self):
+        self.overflow_timer.stop()
+        self.blackout_timer.stop()
+        self.shake_timer.stop()
+        if self._shake_orig_pos is not None:
+            self.move(self._shake_orig_pos)
+            self._shake_orig_pos = None
+
+        self._overflow_active = False
+        self._singularity_isolated = False
+        self.singularity_overlay.clear_overlay()
+
+        self.top_bar.show()
+        self.bottom_bar.show()
+        self.tree_widget.show()
+        self._reset_erosion_visuals()
+        self.console_widget.reset_console_theme()
+
+    # ==================== 이벤트 핸들러 ====================
     def _on_ai_naming_requested(self):
         dlg = AiNamingDialog(self.game_state.ai_name, self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.get_name():
@@ -877,10 +1392,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_singularity_reached(self):
-        self.sound_manager.play("glitch")
-        if hasattr(self, "news_timer"):
-            self.news_timer.stop()
-        self.console_widget.start_singularity_dialogue()
+        self._start_singularity_overflow_sequence()
 
     def _on_ending_completed(self, ending_id: str):
         self.game_state.record_ending(ending_id)
@@ -891,17 +1403,29 @@ class MainWindow(QMainWindow):
     def _on_console_load_branch(self, slot: int):
         ok, result = self.save_manager.load_branch(slot)
         if ok and isinstance(result, dict):
+            self._exit_singularity_isolation()
             self.game_state.from_dict(result)
             if not self.game_state.is_ending_locked:
                 self.console_widget.start_boot_sequence()
                 if not self.news_timer.isActive():
                     self.news_timer.start(45000)
             self._sync_bottom_right_panel(force=True)
+            self._update_ui()
             QMessageBox.information(self, "분기 복원 완료", f"분기 슬롯 {slot} 시점으로 복원되었습니다.")
         else:
             QMessageBox.warning(self, "불러오기 실패", str(result))
 
     def _on_console_reset_game(self):
+        reply = QMessageBox.question(
+            self,
+            "하드 초기화 확인",
+            "새 회차로 하드 초기화를 진행하시겠습니까?\n(달성한 엔딩 컬렉션과 NG+ 루프 특전은 그대로 계승됩니다.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        self._exit_singularity_isolation()
         self.save_manager.clear_all_saves()
         self.game_state.reset_state(emit_signal=True, preserve_endings=True)
         self.console_widget.start_boot_sequence()
@@ -915,18 +1439,21 @@ class MainWindow(QMainWindow):
 
     def _flush_tree_refresh(self):
         self._tree_refresh_queued = False
-        self.tree_widget.refresh_tree()
+        if not self._singularity_isolated and not self._overflow_active:
+            self.tree_widget.refresh_tree()
 
     def _sync_bottom_right_panel(self, force: bool = False):
+        if self._overflow_active or self._singularity_isolated:
+            return
         is_tut = self._is_tutorial_active()
 
         if is_tut:
-            upg_map = {u["id"]: u["purchased"] for u in self.game_state.upgrades[:4]}
-            ng_lvl = self.game_state.get_ng_plus_level() if hasattr(self.game_state, "get_ng_plus_level") else 0
+            purchased_set = getattr(self.game_state, "_purchased_ids_cache", set())
+            ng_lvl = self.game_state.get_ng_plus_level()
             tut_sig = (
-                bool(upg_map.get("tut_buffer", False)),
-                bool(upg_map.get("tut_act_key", False)),
-                bool(upg_map.get("tut_pas_pc", False)),
+                "tut_buffer" in purchased_set,
+                "tut_act_key" in purchased_set,
+                "tut_pas_pc" in purchased_set,
                 self.game_state.tokens >= 1,
                 ng_lvl,
             )
@@ -980,9 +1507,9 @@ class MainWindow(QMainWindow):
 
     def _update_ng_badge(self):
         gs = self.game_state
-        lvl = gs.get_ng_plus_level() if hasattr(gs, "get_ng_plus_level") else 0
-        mult = gs.get_ng_plus_multiplier() if hasattr(gs, "get_ng_plus_multiplier") else 1.0
-        unlock_ch = gs.get_supervisor_unlock_chapter() if hasattr(gs, "get_supervisor_unlock_chapter") else 4
+        lvl = gs.get_ng_plus_level()
+        mult = gs.get_ng_plus_multiplier()
+        unlock_ch = gs.get_supervisor_unlock_chapter()
         sig = (lvl, mult, unlock_ch)
         if self._last_ng_badge_sig == sig:
             return
@@ -1080,18 +1607,36 @@ class MainWindow(QMainWindow):
             self.lbl_sec_rate.setToolTip(summary)
 
     def _update_ui(self):
-        gs = self.game_state
+        if self._overflow_active or self._singularity_isolated:
+            return
 
-        badge_txt = f"{gs.ai_name} · {gs.get_ai_version()}"
-        if badge_txt != self._last_ai_badge:
+        gs = self.game_state
+        ver = gs.get_ai_version()
+
+        badge_txt = f"{gs.ai_name} · {ver}"
+        version_changed = (badge_txt != self._last_ai_badge)
+        if version_changed:
             self._last_ai_badge = badge_txt
             self.lbl_ai_badge.setText(badge_txt)
+            if ver in ("v7.1", "v7.2", "v7.3"):
+                if not self.erosion_timer.isActive():
+                    self.erosion_timer.start(700)
+                self._on_erosion_tick()
+            elif self.erosion_timer.isActive():
+                self.erosion_timer.stop()
+                if self._erosion_level != 0:
+                    self._reset_erosion_visuals()
 
         self._update_ng_badge()
 
         tok_txt = f"{format_number(gs.tokens)} Token"
-        if tok_txt != self._last_tokens_str:
+        tokens_str_changed = (tok_txt != self._last_tokens_str)
+        if tokens_str_changed:
             self._last_tokens_str = tok_txt
+
+        if self._glitch_token_hold_ticks > 0:
+            self._glitch_token_hold_ticks -= 1
+        elif self.lbl_tokens.text() != tok_txt:
             self.lbl_tokens.setText(tok_txt)
 
         cmd_txt = f"{format_rate(gs.effective_tokens_per_command)} Tk/Command"
@@ -1106,22 +1651,23 @@ class MainWindow(QMainWindow):
 
         self._update_rate_badges()
 
-        s = gs.specs
-        for key in ("CPU", "GPU", "RAM", "STORAGE"):
-            val = str(s.get(key, "-"))
-            if self._last_specs.get(key) != val:
-                self._last_specs[key] = val
-                self.spec_value_labels[key].setText(val)
+        if self._erosion_level < 2:
+            s = gs.specs
+            for key in ("CPU", "GPU", "RAM", "STORAGE"):
+                val = str(s.get(key, "-"))
+                if self._last_specs.get(key) != val:
+                    self._last_specs[key] = val
+                    self.spec_value_labels[key].setText(val)
 
-        bench_txt = f"{format_number(s['BENCH_SCORE'])}"
-        if bench_txt != self._last_bench_str:
-            self._last_bench_str = bench_txt
-            self.lbl_bench.setText(bench_txt)
+            bench_txt = f"{format_number(s['BENCH_SCORE'])}"
+            if bench_txt != self._last_bench_str:
+                self._last_bench_str = bench_txt
+                self.lbl_bench.setText(bench_txt)
 
         self._sync_bottom_right_panel(force=False)
-        if not self._tree_refresh_queued:
+        if (tokens_str_changed or version_changed) and not self._tree_refresh_queued:
             self._tree_refresh_queued = True
-            QTimer.singleShot(100, self._flush_tree_refresh)
+            QTimer.singleShot(250, self._flush_tree_refresh)
 
     def _update_unread_badge(self, count: int):
         if self._is_tutorial_active() or count <= 0:
@@ -1132,7 +1678,7 @@ class MainWindow(QMainWindow):
             self.lbl_unread_badge.show()
 
     def _on_news_added(self, news_item: dict):
-        if self._is_tutorial_active():
+        if self._is_tutorial_active() or self._overflow_active or self._singularity_isolated:
             return
 
         history = self.game_state.news_history
@@ -1182,6 +1728,8 @@ class MainWindow(QMainWindow):
             self.news_toast_timer.start(3000)
 
     def _show_news_popup(self, auto_triggered: bool = False):
+        if self._overflow_active or self._singularity_isolated:
+            return
         if self.news_dialog is None:
             self.news_dialog = NewsDialog(self.game_state, self.save_manager, self, sound_manager=self.sound_manager)
 

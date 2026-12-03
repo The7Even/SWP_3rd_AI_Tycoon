@@ -135,13 +135,19 @@ class TreeCanvas(QWidget):
             self._reposition_nodes()
 
         any_visual_changed = False
+        cur_tokens = self.game_state.tokens
+        is_locked = self.game_state.is_ending_locked
+        purchased_set = getattr(self.game_state, "_purchased_ids_cache", set())
 
         for upg in self.game_state.upgrades:
             uid = upg["id"]
             btn = self.node_buttons[uid]
             purchased = bool(upg["purchased"])
-            unlocked = self.game_state.can_unlock(uid)
-            affordable = self.game_state.tokens >= upg["cost"]
+            if purchased or is_locked:
+                unlocked = False
+            else:
+                unlocked = all(r in purchased_set for r in upg["req"])
+            affordable = unlocked and (cur_tokens >= upg["cost"])
             ntype = upg.get("type", "common")
             is_story = (ntype == "story" or isinstance(upg.get("story_event"), dict))
 
@@ -155,8 +161,6 @@ class TreeCanvas(QWidget):
                 "story" if is_story else ntype,
                 self.TYPE_COLORS["common"]
             )
-
-            btn.setVisible(True)
 
             if purchased:
                 btn.setEnabled(True)
@@ -262,11 +266,11 @@ class TreeCanvas(QWidget):
 
         painter.fillRect(event.rect(), self._grid_brush)
 
-        upg_map = {u["id"]: u for u in self.game_state.upgrades}
+        upg_map = getattr(self.game_state, "_upgrade_map", None) or {u["id"]: u for u in self.game_state.upgrades}
+        purchased_set = getattr(self.game_state, "_purchased_ids_cache", set())
         reached_chapters = set()
         for upg in self.game_state.upgrades:
-            uid = upg["id"]
-            if upg["purchased"] or self.game_state.can_unlock(uid):
+            if upg["purchased"] or all(r in purchased_set for r in upg["req"]):
                 reached_chapters.add(int(upg.get("chapter", 1)))
 
         header_font = QFont("Malgun Gothic", 8, QFont.Weight.Bold)
@@ -429,14 +433,14 @@ class UpgradeTreeWidget(QFrame):
         self.canvas.sound_manager = sound_manager
 
     def _compute_frontier_signature(self) -> tuple[str, ...]:
+        purchased_set = getattr(self.game_state, "_purchased_ids_cache", set())
         unlocked = sorted(
             u["id"] for u in self.game_state.upgrades
-            if not u.get("purchased", False) and self.game_state.can_unlock(u["id"])
+            if not u.get("purchased", False) and all(r in purchased_set for r in u["req"])
         )
         if unlocked:
             return tuple(unlocked)
-        purchased = sorted(u["id"] for u in self.game_state.upgrades if u.get("purchased", False))
-        return tuple(purchased[-2:])
+        return tuple(sorted(purchased_set)[-2:])
 
     def scroll_to_frontier(self, smooth: bool = True):
         sb = self.scroll.verticalScrollBar()

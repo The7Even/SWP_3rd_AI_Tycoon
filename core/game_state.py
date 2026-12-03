@@ -32,7 +32,6 @@ class GameState(QObject):
         "E": ("BANDWIDTH", "광대역 인터커넥트"),
     }
 
-    # 실제 upgrades.json 노드 ID -> ai_dialogues.json의 node_triggers 키 매핑 (총 23개)
     NODE_DIALOGUE_TRIGGER_MAP = {
         "ch3_neu_demo": "ch3_web_demo",
         "ch4_start": "ch3_low_rating",
@@ -59,7 +58,6 @@ class GameState(QObject):
         "ch7_sw_selfcode": "ch7_observer_barrier",
     }
 
-    # 실제 upgrades.json 노드 ID -> 도감(encyclopedia) 자동 해금 매핑
     NODE_DEX_UNLOCK_MAP = {
         "ch1_start": "col_dorm_rig",
         "ch2_start": "col_korean_patch",
@@ -79,7 +77,6 @@ class GameState(QObject):
         "ch8_singularity": "col_singularity",
     }
 
-    # 6단계 AI 활동 정의 (해금 조건 노드 ID, 기본 이름, 잠김 안내 문구, 가중치)
     AI_ACTIVITY_DEFS = [
         {
             "key": "local_mining",
@@ -207,6 +204,12 @@ class GameState(QObject):
 
         self.unlocked_endings: set[str] = set()
         self.is_ending_locked: bool = False
+        self._purchased_ids_cache: set[str] = set()
+        self._upgrade_map: dict[str, dict] = {}
+        self._cached_chapter: int = 1
+        self._cached_ai_version: str = "v0.1"
+        self._activity_calc_accum: float = 0.0
+
         self.reset_state(emit_signal=False)
 
     def _load_story_events_from_json(self) -> dict[str, dict]:
@@ -278,6 +281,12 @@ class GameState(QObject):
             pass
         return copy.deepcopy(self.FALLBACK_UPGRADES)
 
+    def _sync_upgrade_caches(self):
+        self._upgrade_map = {u["id"]: u for u in self.upgrades}
+        self._purchased_ids_cache = {u["id"] for u in self.upgrades if u.get("purchased")}
+        self._cached_chapter = self._compute_current_chapter()
+        self._cached_ai_version = self._compute_ai_version()
+
     def reset_state(self, emit_signal: bool = True, preserve_endings: bool = True):
         saved_endings = (set(self.unlocked_endings) & self.VALID_ENDING_IDS) if preserve_endings else set()
 
@@ -290,6 +299,7 @@ class GameState(QObject):
         self.unread_news_count: int = 0
         self.is_ending_locked: bool = False
         self.unlocked_endings = saved_endings
+        self._activity_calc_accum = 0.0
 
         self.ai_name: str = "Proto-AI"
         self.ai_named: bool = False
@@ -325,6 +335,7 @@ class GameState(QObject):
 
         self.news_history = []
         self.upgrades = copy.deepcopy(self.base_upgrades)
+        self._sync_upgrade_caches()
 
         # 6단계 AI 활동 초기화
         self.ai_activities = [
@@ -444,13 +455,11 @@ class GameState(QObject):
     # ---------------- Chap 4+ (NG+ 조기 해금) 관제탑(Supervisor) 액티브 시스템 ----------------
     @property
     def is_supervisor_mode(self) -> bool:
-        purchased_ids = {u["id"] for u in self.upgrades if u.get("purchased", False)}
-        if "ch1_start" not in purchased_ids:
+        if "ch1_start" not in self._purchased_ids_cache:
             return False
-        return self.get_current_chapter() >= self.get_supervisor_unlock_chapter()
+        return self._cached_chapter >= self.get_supervisor_unlock_chapter()
 
     def _get_supervisor_base_tps(self) -> float:
-        """조기 관제(Chap 1~2)에서 패시브가 0이거나 작을 때도 현재 스펙에 비례해 버퍼가 차도록 보정"""
         return max(1.0, self.effective_tokens_per_sec, self.effective_tokens_per_command * 0.35)
 
     @property
@@ -458,7 +467,6 @@ class GameState(QObject):
         return sum(1 for v in self.subsystem_bottlenecks.values() if v)
 
     def get_buffer_charge_efficiency(self) -> float:
-        """과부하 개수(0~3)에 따른 버퍼 충전 속도 배율 반환 (100% -> 70% -> 30% -> 0%)"""
         cnt = self.active_bottleneck_count
         if cnt == 0:
             return 1.0
@@ -470,8 +478,7 @@ class GameState(QObject):
 
     @property
     def buffer_max_capacity(self) -> float:
-        base_tps = self._get_supervisor_base_tps()
-        return base_tps * self.buffer_capacity_sec
+        return self._get_supervisor_base_tps() * self.buffer_capacity_sec
 
     @property
     def buffer_fill_ratio(self) -> float:
@@ -575,24 +582,30 @@ class GameState(QObject):
             "fill_pct": fill_pct,
         }
 
-    # ---------------- 가상 대화 마일스톤 감지 ----------------
+    # ---------------- 가상 대화 마일스톤 감지 (밀린 대사 비우고 최신 1건만 유지) ----------------
     def check_dialogue_milestones(self, purchased_node_id: str | None = None):
-        current_ver = self.get_ai_version()
+        new_events: list[tuple[str, str]] = []
+
+        current_ver = self._cached_ai_version
         if current_ver != self._last_checked_version:
             self._last_checked_version = current_ver
             if current_ver not in self.played_version_intros:
                 self.played_version_intros.add(current_ver)
-                self.pending_dialogue_queue.append(("version", current_ver))
+                new_events.append(("version", current_ver))
 
         if purchased_node_id and purchased_node_id in self.NODE_DIALOGUE_TRIGGER_MAP:
             trig_key = self.NODE_DIALOGUE_TRIGGER_MAP[purchased_node_id]
             if trig_key not in self.played_node_triggers:
                 self.played_node_triggers.add(trig_key)
-                self.pending_dialogue_queue.append(("node", trig_key))
+                new_events.append(("node", trig_key))
+
+        if new_events:
+            self.pending_dialogue_queue.clear()
+            self.pending_dialogue_queue.extend(new_events)
 
     # ---------------- 6단계 AI 활동 실시간 갱신 ----------------
     def _recalculate_ai_activities(self):
-        purchased_ids = {u["id"] for u in self.upgrades if u.get("purchased")}
+        purchased_ids = self._purchased_ids_cache
         total_eff_sec = self.effective_tokens_per_sec
 
         active_flags = []
@@ -623,9 +636,9 @@ class GameState(QObject):
                 })
         self.ai_activities = updated
 
-    # ---------------- 챕터 & AI 이름/버전 동적 계산 ----------------
-    def get_current_chapter(self) -> int:
-        purchased_ids = {u["id"] for u in self.upgrades if u.get("purchased")}
+    # ---------------- 챕터 & AI 이름/버전 동적 계산 (O(1) 캐싱) ----------------
+    def _compute_current_chapter(self) -> int:
+        purchased_ids = self._purchased_ids_cache
         for chap in range(8, 0, -1):
             if f"ch{chap}_start" in purchased_ids:
                 return chap
@@ -633,10 +646,12 @@ class GameState(QObject):
             return 8
         return 1
 
-    def get_ai_version(self) -> str:
-        purchased_ids = {u["id"] for u in self.upgrades if u.get("purchased")}
+    def get_current_chapter(self) -> int:
+        return self._cached_chapter
 
-        # Chap 8: v7.1 -> v7.2 -> v7.3 -> v7.4(특이점 임계) / v8.0(AI 특이점 선언 완료)
+    def _compute_ai_version(self) -> str:
+        purchased_ids = self._purchased_ids_cache
+
         if "ch8_singularity" in purchased_ids:
             return "v8.0"
         if "ch8_horizon" in purchased_ids:
@@ -718,6 +733,9 @@ class GameState(QObject):
 
         return "v0.1"
 
+    def get_ai_version(self) -> str:
+        return self._cached_ai_version
+
     def set_ai_name(self, name: str):
         cleaned = name.strip()
         if cleaned:
@@ -728,7 +746,7 @@ class GameState(QObject):
     def _format_news_placeholders(self, text: str) -> str:
         return (
             text.replace("{ai_name}", self.ai_name)
-            .replace("{ai_version}", self.get_ai_version())
+            .replace("{ai_version}", self._cached_ai_version)
         )
 
     # ---------------- 지속형 버프 및 다회차(NG+) 반영 최종 연산량 계산 ----------------
@@ -784,11 +802,9 @@ class GameState(QObject):
         return min(4, self.get_basic_ending_count())
 
     def get_ng_plus_multiplier(self) -> float:
-        """엔딩 1개당 +15% 영구 생산량 보너스 (0개=x1.00 ~ 4개=x1.60)"""
         return round(1.0 + 0.15 * self.get_ng_plus_level(), 2)
 
     def get_supervisor_unlock_chapter(self) -> int:
-        """0개=Chap 4, 1개=Chap 3, 2개=Chap 2, 3~4개=Chap 1부터 관제탑 조기 해금"""
         return max(1, 4 - self.get_ng_plus_level())
 
     def get_ng_plus_summary(self) -> str:
@@ -812,7 +828,7 @@ class GameState(QObject):
 
     # ---------------- 세이브 / 로드 ----------------
     def build_save_summary(self) -> dict:
-        purchased_cnt = sum(1 for u in self.upgrades if u.get("purchased"))
+        purchased_cnt = len(self._purchased_ids_cache)
         total_upgs = len(self.upgrades)
 
         story_dex_unlocked = sum(1 for d in self.encyclopedia if d.get("unlocked"))
@@ -826,8 +842,8 @@ class GameState(QObject):
         return {
             "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "ai_name": self.ai_name,
-            "ai_version": self.get_ai_version(),
-            "chapter": self.get_current_chapter(),
+            "ai_version": self._cached_ai_version,
+            "chapter": self._cached_chapter,
             "tokens": self.tokens,
             "tokens_per_sec": self.effective_tokens_per_sec,
             "upgrade_progress": f"{purchased_cnt}/{total_upgs}",
@@ -861,7 +877,7 @@ class GameState(QObject):
             "played_node_triggers": sorted(self.played_node_triggers),
             "last_checked_version": self._last_checked_version,
             "specs": copy.deepcopy(self.specs),
-            "purchased_upgrades": [u["id"] for u in self.upgrades if u["purchased"]],
+            "purchased_upgrades": sorted(self._purchased_ids_cache),
             "unlocked_encyclopedia": [d["id"] for d in self.encyclopedia if d["unlocked"]],
             "unlocked_endings": sorted(self.unlocked_endings & self.VALID_ENDING_IDS),
             "ai_activities": copy.deepcopy(self.ai_activities),
@@ -897,6 +913,7 @@ class GameState(QObject):
         purchased_ids = set(data.get("purchased_upgrades", data.get("purchased_ids", [])))
         for u in self.upgrades:
             u["purchased"] = (u["id"] in purchased_ids)
+        self._sync_upgrade_caches()
 
         raw_dex = data.get("unlocked_encyclopedia", data.get("unlocked_dex_ids", ["col_hello_world"]))
         unlocked_dex_ids = set(raw_dex) | {"col_hello_world"}
@@ -916,12 +933,12 @@ class GameState(QObject):
 
         self.played_version_intros = set(data.get("played_version_intros", []))
         self.played_node_triggers = set(data.get("played_node_triggers", []))
-        self._last_checked_version = str(data.get("last_checked_version", self.get_ai_version()))
+        self._last_checked_version = str(data.get("last_checked_version", self._cached_ai_version))
         self.pending_dialogue_queue.clear()
 
         self._recalculate_ai_activities()
 
-        cur_chap = self.get_current_chapter()
+        cur_chap = self._cached_chapter
         saved_chap = int(data.get("news_deck_chapter", cur_chap))
         saved_used = data.get("used_news_indices", [])
         if saved_chap == cur_chap and isinstance(saved_used, list):
@@ -931,7 +948,7 @@ class GameState(QObject):
         else:
             self._rebuild_news_deck(chapter=cur_chap, reset_used=True)
 
-        singularity_node = next((u for u in self.upgrades if u["id"] == "ch8_singularity"), None)
+        singularity_node = self._upgrade_map.get("ch8_singularity")
         if singularity_node and singularity_node.get("purchased", False):
             self.is_ending_locked = True
 
@@ -1077,7 +1094,7 @@ class GameState(QObject):
         if self.is_ending_locked:
             return
 
-        chap = self.get_current_chapter()
+        chap = self._cached_chapter
         if chap < 1 or chap > 7:
             return
 
@@ -1169,7 +1186,10 @@ class GameState(QObject):
                     self.subsystem_loads[k] = round(min(78.0, max(18.0, self.subsystem_loads[k] + delta)), 1)
 
         if changed:
-            self._recalculate_ai_activities()
+            self._activity_calc_accum += dt_sec
+            if self._activity_calc_accum >= 0.5:
+                self._activity_calc_accum = 0.0
+                self._recalculate_ai_activities()
             self.state_changed.emit()
 
     def complete_command(self):
@@ -1181,34 +1201,35 @@ class GameState(QObject):
     def can_unlock(self, upgrade_id: str) -> bool:
         if self.is_ending_locked:
             return False
-        target = next((u for u in self.upgrades if u["id"] == upgrade_id), None)
+        target = self._upgrade_map.get(upgrade_id)
         if not target or target["purchased"]:
             return False
+        purchased = self._purchased_ids_cache
         for req_id in target["req"]:
-            req_node = next((u for u in self.upgrades if u["id"] == req_id), None)
-            if not req_node or not req_node["purchased"]:
+            if req_id not in purchased:
                 return False
         return True
 
     def purchase_upgrade(self, upgrade_id: str) -> bool:
-        target = next((u for u in self.upgrades if u["id"] == upgrade_id), None)
+        target = self._upgrade_map.get(upgrade_id)
         if not target or not self.can_unlock(upgrade_id):
             return False
         if self.tokens < target["cost"]:
             return False
 
-        prev_chap = self.get_current_chapter()
+        prev_chap = self._cached_chapter
 
         self.tokens -= target["cost"]
         target["purchased"] = True
         self._apply_upgrade_effects(target)
+        self._sync_upgrade_caches()
 
         if upgrade_id in self.NODE_DEX_UNLOCK_MAP:
             self.unlock_encyclopedia(self.NODE_DEX_UNLOCK_MAP[upgrade_id])
 
         self._recalculate_ai_activities()
 
-        new_chap = self.get_current_chapter()
+        new_chap = self._cached_chapter
         if new_chap != prev_chap:
             self._rebuild_news_deck(chapter=new_chap, reset_used=True)
 

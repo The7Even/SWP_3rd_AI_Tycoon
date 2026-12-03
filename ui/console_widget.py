@@ -311,6 +311,9 @@ class VirtualConsoleWidget(QFrame):
     ending_completed = pyqtSignal(str)
     request_load_branch = pyqtSignal(int)
     request_reset_game = pyqtSignal()
+    request_window_shake = pyqtSignal(int, int)
+    request_screen_flash = pyqtSignal(str, int)
+    request_window_title = pyqtSignal(str)
 
     MAX_LOG_LINES = 160
     SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -359,8 +362,10 @@ class VirtualConsoleWidget(QFrame):
         self._last_cooldown_ms = self.game_state.input_cooldown_ms
         self._was_supervisor_mode = False
         self._last_session_text = ""
+        self._session_override: str | None = None
         self._last_prompt_border = ""
         self._last_status_style_key = ""
+        self._sup_refresh_queued = False
 
         self.current_cmd_entry: dict = {"cmd": "", "output": ""}
         self.typed_text = ""
@@ -384,6 +389,9 @@ class VirtualConsoleWidget(QFrame):
         self.singularity_ctrl.ending_completed.connect(self.ending_completed)
         self.singularity_ctrl.request_load_branch.connect(self.request_load_branch)
         self.singularity_ctrl.request_reset_game.connect(self.request_reset_game)
+        self.singularity_ctrl.request_window_shake.connect(self.request_window_shake)
+        self.singularity_ctrl.request_screen_flash.connect(self.request_screen_flash)
+        self.singularity_ctrl.request_window_title.connect(self.request_window_title)
 
         self.feedback_timer = QTimer(self)
         self.feedback_timer.setSingleShot(True)
@@ -399,7 +407,7 @@ class VirtualConsoleWidget(QFrame):
 
         self.priority_dialogue_timer = QTimer(self)
         self.priority_dialogue_timer.timeout.connect(self._check_priority_dialogue_queue)
-        self.priority_dialogue_timer.start(1200)
+        self.priority_dialogue_timer.start(500)
 
         self.dialogue_anim_timer = QTimer(self)
         self.dialogue_anim_timer.setSingleShot(True)
@@ -426,6 +434,43 @@ class VirtualConsoleWidget(QFrame):
     @property
     def is_dialogue_mode(self) -> bool:
         return self.singularity_ctrl.is_active
+
+    def set_singularity_theme(
+        self,
+        border_color: str,
+        conn_text: str,
+        conn_color: str,
+        session_text: str | None = None
+    ):
+        """특이점 단독 콘솔 및 루트별(A~D/S) 테두리·상태표시·세션 바 변조"""
+        self.setStyleSheet(
+            f"VirtualConsoleWidget {{ background-color: #0d1117; border: 1.5px solid {border_color}; }}"
+        )
+        self.lbl_conn.setText(conn_text)
+        self.lbl_conn.setStyleSheet(f"""
+            background-color: transparent; color: {conn_color};
+            font-family: 'Consolas', 'D2Coding', monospace; font-size: 11px; font-weight: bold; border: none;
+        """)
+        if session_text is not None:
+            self._session_override = session_text
+            self._last_session_text = session_text
+            self.lbl_session.setText(session_text)
+
+    def reset_console_theme(self):
+        """단독 콘솔/침식 테마를 기본 개발 환경 스타일로 원상복구"""
+        self._session_override = None
+        self._last_session_text = ""
+        self.setStyleSheet("VirtualConsoleWidget { background-color: #0d1117; border: none; }")
+        self.lbl_conn.setText("● CONNECTED")
+        self.lbl_conn.setStyleSheet("""
+            background-color: transparent;
+            color: #3fb950;
+            font-family: 'Consolas', 'D2Coding', monospace;
+            font-size: 11px;
+            font-weight: bold;
+            border: none;
+        """)
+        self._update_session_header()
 
     def _normalize_cmd_item(self, item) -> dict | None:
         if isinstance(item, str) and item.strip():
@@ -583,6 +628,8 @@ class VirtualConsoleWidget(QFrame):
             """)
 
     def _update_session_header(self):
+        if self._session_override is not None:
+            return
         ai_name = getattr(self.game_state, "ai_name", "Proto-AI") or "Proto-AI"
         slug = ai_name.strip().lower().replace(" ", "-")
         if getattr(self.game_state, "is_supervisor_mode", False):
@@ -634,6 +681,11 @@ class VirtualConsoleWidget(QFrame):
 
         super().keyPressEvent(event)
 
+    def _flush_supervisor_refresh(self):
+        self._sup_refresh_queued = False
+        if self.supervisor_panel.isVisible() and not self.is_dialogue_mode:
+            self.supervisor_panel.refresh_display()
+
     def _sync_input_mode(self):
         if self.is_dialogue_mode:
             self.prompt_box.hide()
@@ -672,7 +724,10 @@ class VirtualConsoleWidget(QFrame):
                         color="#8b949e"
                     )
                 self._reset_prompt_border()
-            self.supervisor_panel.refresh_display()
+                self.supervisor_panel.refresh_display()
+            elif not self._sup_refresh_queued:
+                self._sup_refresh_queued = True
+                QTimer.singleShot(250, self._flush_supervisor_refresh)
         else:
             if self._was_supervisor_mode:
                 self._was_supervisor_mode = False
@@ -698,6 +753,7 @@ class VirtualConsoleWidget(QFrame):
             bold=True
         )
         self.show_feedback(f"배치 수확 완료! +{earned_str} Token 정산", is_error=False)
+        self.supervisor_panel.refresh_display()
 
     def _on_supervisor_subsystem(self, key_char: str):
         res = self.game_state.resolve_subsystem_bottleneck(key_char)
@@ -722,6 +778,7 @@ class VirtualConsoleWidget(QFrame):
                 self.show_feedback(f"[{key_char}] 정상 가동 중 — 동기화 체인이 초기화되었습니다.", is_error=True)
             else:
                 self.show_feedback(f"[{key_char}] 모듈은 현재 정상 가동 중입니다.", is_error=False)
+        self.supervisor_panel.refresh_display()
 
     def _apply_prompt_border(self, border_color: str):
         if self._last_prompt_border == border_color:
@@ -788,6 +845,42 @@ class VirtualConsoleWidget(QFrame):
             cursor.insertHtml(html)
         self.scroll_to_bottom()
 
+    def set_live_line_html(self, html: str):
+        """독대 스피너/타자기용 O(1) 단일 라이브 블록 갱신 (전체 setHtml 재파싱 제거)"""
+        self._set_live_block_html(html)
+
+    def clear_live_line(self):
+        """현재 하단에 표시 중인 라이브 블록(스피너 등)을 문서에서 깔끔하게 제거"""
+        if not self._live_block_active:
+            return
+        doc = self.log_view.document()
+        last_blk = doc.lastBlock()
+        cursor = QTextCursor(doc)
+        if last_blk.previous().isValid():
+            prev_blk = last_blk.previous()
+            cursor.setPosition(prev_blk.position() + prev_blk.length() - 1)
+            cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+        else:
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.removeSelectedText()
+        self._live_block_active = False
+        self.scroll_to_bottom()
+
+    def commit_live_line(self, text: str, color: str = "#c9d1d9", bold: bool = False):
+        """현재 라이브 블록을 최종 확정 텍스트로 덮어쓰고 로그 히스토리에 기록 (중복 출력 원천 차단)"""
+        line_html = self.format_line_html(text, color, bold)
+        if self._live_block_active:
+            self._set_live_block_html(line_html)
+            self._log_lines_html.append(line_html)
+            if len(self._log_lines_html) > self.MAX_LOG_LINES:
+                self._log_lines_html.pop(0)
+            self._live_block_active = False
+            self._trim_excess_doc_blocks()
+            self.scroll_to_bottom()
+        else:
+            self.append_log(text, color=color, bold=bold)
+
     def append_log(self, text: str, color: str = "#c9d1d9", bold: bool = False):
         line_html = self.format_line_html(text, color, bold)
 
@@ -804,7 +897,19 @@ class VirtualConsoleWidget(QFrame):
 
         doc = self.log_view.document()
         cursor = QTextCursor(doc)
-        if self._live_block_active:
+
+        # AI 질문~답변 진행 중 들어온 시스템 로그([COOLING]/[HARVEST] 등)는 반드시 개발자 질문 블록 바로 앞에 삽입
+        if self._pending_dev_line_idx is not None:
+            last_blk = doc.lastBlock()
+            target_blk = (
+                last_blk.previous()
+                if (self._live_block_active and last_blk.previous().isValid())
+                else last_blk
+            )
+            cursor.setPosition(target_blk.position())
+            cursor.insertHtml(line_html)
+            cursor.insertBlock()
+        elif self._live_block_active:
             last_blk = doc.lastBlock()
             cursor.setPosition(last_blk.position())
             cursor.insertHtml(line_html)
@@ -826,12 +931,10 @@ class VirtualConsoleWidget(QFrame):
         return f'<span style="color:{color};{weight}">{escaped}</span>{cursor_suffix}'
 
     def render_log_view(self, active_line_html: str | None = None):
-        self._live_block_active = False
-        lines = list(self._log_lines_html)
         if active_line_html is not None:
-            lines.append(active_line_html)
-        self.log_view.setHtml("<br>".join(lines))
-        self.scroll_to_bottom()
+            self.set_live_line_html(active_line_html)
+        else:
+            self.clear_live_line()
 
     def _escape_html(self, s: str) -> str:
         return (
@@ -848,6 +951,7 @@ class VirtualConsoleWidget(QFrame):
         self.auto_dialogue_timer.stop()
         self.singularity_ctrl.stop_all()
 
+        self.reset_console_theme()
         self.dialogue_panel.hide()
         self.supervisor_panel.hide()
         self._was_supervisor_mode = False
@@ -859,7 +963,6 @@ class VirtualConsoleWidget(QFrame):
         self.current_cmd_entry = {"cmd": "", "output": ""}
         self.typed_text = ""
 
-        # 초기 200ms 상태일 때만 경고 1회 출력 (이미 쿨다운을 줄인 세이브 복원 시 생략)
         seq = [
             ("[CC] Compiling local_ai_core.cpp ... OK", "#3fb950", 200),
             ("[LD] Linking tensor_runtime.so ... OK", "#3fb950", 220),
@@ -879,12 +982,8 @@ class VirtualConsoleWidget(QFrame):
         self.auto_dialogue_timer.stop()
         self._reset_dialogue_state()
         self.is_booting = False
+        self.prompt_box.hide()
         self.supervisor_panel.hide()
-        self.lbl_conn.setText("● SINGULARITY")
-        self.lbl_conn.setStyleSheet("""
-            background-color: transparent; color: #bc8cff;
-            font-family: 'Consolas', 'D2Coding', monospace; font-size: 11px; font-weight: bold; border: none;
-        """)
         self.singularity_ctrl.start()
 
     def _step_boot_sequence(self):
@@ -947,11 +1046,7 @@ class VirtualConsoleWidget(QFrame):
         return 14
 
     def _is_tutorial_active(self) -> bool:
-        upgrades = getattr(self.game_state, "upgrades", [])
-        ch1_node = next((u for u in upgrades if u.get("id") == "ch1_start"), None)
-        if ch1_node is not None:
-            return not bool(ch1_node.get("purchased", False))
-        return False
+        return "ch1_start" not in getattr(self.game_state, "_purchased_ids_cache", set())
 
     def _is_auto_dialogue_blocked(self) -> bool:
         if self.is_booting or self.is_dialogue_mode:
@@ -973,19 +1068,24 @@ class VirtualConsoleWidget(QFrame):
         if not queue:
             return
 
-        kind, key = queue.pop(0)
-        if kind == "version" and key in ("v0.1", "v0.2", "v0.3"):
-            self._check_priority_dialogue_queue()
-            return
+        # 대기열 중 가장 최신의 유효 대사 1개만 꺼내고 이전 밀린 대사는 전부 폐기
+        chosen_entry = None
+        for kind, key in reversed(queue):
+            if kind == "version" and key in ("v0.1", "v0.2", "v0.3"):
+                continue
+            if kind == "version":
+                entry = self.dialogue_data.get("version_intros", {}).get(key)
+            elif kind == "node":
+                entry = self.dialogue_data.get("node_triggers", {}).get(key)
+            else:
+                entry = None
+            if entry:
+                chosen_entry = entry
+                break
 
-        entry = None
-        if kind == "version":
-            entry = self.dialogue_data.get("version_intros", {}).get(key)
-        elif kind == "node":
-            entry = self.dialogue_data.get("node_triggers", {}).get(key)
-
-        if entry:
-            self._start_dialogue_pair(entry["dev"], entry["ai"])
+        queue.clear()
+        if chosen_entry:
+            self._start_dialogue_pair(chosen_entry["dev"], chosen_entry["ai"])
             self._schedule_next_auto_dialogue()
 
     def _on_auto_dialogue_timeout(self):
