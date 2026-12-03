@@ -231,7 +231,7 @@ class UpgradeTreeEditorWindow(QMainWindow):
         ("특이점 독대 진입 (trigger_singularity)", {"trigger_singularity": True}),
     ]
 
-    def __init__(self, json_path: str = os.path.join("data", "upgrades.json")):
+    def __init__(self, json_path: str = os.path.join("..","data", "upgrades.json")):
         super().__init__()
         self.json_path = json_path
         self.upgrades: list[dict] = []

@@ -23,7 +23,9 @@
       "name": "키 입력 매핑",
       "type": "active",
       "cost": 1,
-      "req": ["tut_buffer"],
+      "req": [
+        "tut_buffer"
+      ],
       "desc": "[튜토리얼] 입력 지연 150ms → 100ms 단축",
       "effects": {
         "cooldown_add": -50,
@@ -38,7 +40,9 @@
       "name": "기초 PC 조립",
       "type": "passive",
       "cost": 1,
-      "req": ["tut_buffer"],
+      "req": [
+        "tut_buffer"
+      ],
       "desc": "[튜토리얼] 기본 개발 PC 세팅, 명령어당 토큰 +1 (2 Tk/Cmd)",
       "effects": {
         "cmd_add": 1,
@@ -56,7 +60,10 @@
       "name": "AI 개발 착수",
       "type": "story",
       "cost": 6,
-      "req": ["tut_act_key", "tut_pas_pc"],
+      "req": [
+        "tut_act_key",
+        "tut_pas_pc"
+      ],
       "desc": "[Chap 1 시작] 튜토리얼 완료, 명령어당 토큰 +1.5 (3.5 Tk/Cmd)",
       "effects": {
         "cmd_add": 1.5,
@@ -78,7 +85,9 @@
       "name": "중고 RAM 증설",
       "type": "passive",
       "cost": 12,
-      "req": ["ch1_start"],
+      "req": [
+        "ch1_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +0.25, RAM 32GB 교체",
       "effects": {
         "sec_add": 0.25,
@@ -94,7 +103,9 @@
       "name": "캐시 NVMe 사용",
       "type": "passive",
       "cost": 18,
-      "req": ["ch1_start"],
+      "req": [
+        "ch1_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +0.35, 스토리지 1TB 확장",
       "effects": {
         "sec_add": 0.35,
@@ -110,7 +121,10 @@
       "name": "사제 쿨러 장착",
       "type": "active",
       "cost": 28,
-      "req": ["ch1_hw_ram1", "ch1_hw_ssd1"],
+      "req": [
+        "ch1_hw_ram1",
+        "ch1_hw_ssd1"
+      ],
       "desc": "[하드웨어/액티브] 발열 해소로 명령어당 토큰 +2.0, 입력 쿨다운 15ms 단축",
       "effects": {
         "cmd_add": 2.0,
@@ -126,7 +140,9 @@
       "name": "CPU 오버클럭 사용",
       "type": "passive",
       "cost": 45,
-      "req": ["ch1_hw_cooler"],
+      "req": [
+        "ch1_hw_cooler"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +0.50",
       "effects": {
         "sec_add": 0.5,
@@ -142,7 +158,9 @@
       "name": "중고 GTX 1660 구입",
       "type": "passive",
       "cost": 65,
-      "req": ["ch1_hw_cooler"],
+      "req": [
+        "ch1_hw_cooler"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +0.70, 외장 GPU 첫 장착",
       "effects": {
         "sec_add": 0.7,
@@ -158,7 +176,10 @@
       "name": "정격 750W 파워",
       "type": "active",
       "cost": 90,
-      "req": ["ch1_hw_cpu1", "ch1_hw_gpu0"],
+      "req": [
+        "ch1_hw_cpu1",
+        "ch1_hw_gpu0"
+      ],
       "desc": "[하드웨어/액티브] 안정적인 전원 공급, 명령어당 토큰 +3.5",
       "effects": {
         "cmd_add": 3.5,
@@ -173,7 +194,9 @@
       "name": "기초 환경 구축",
       "type": "story",
       "cost": 135,
-      "req": ["ch1_hw_psu"],
+      "req": [
+        "ch1_hw_psu"
+      ],
       "desc": "[Chap 1 마일스톤] 명령어당 토큰 +4.0, 초당 토큰 +0.80",
       "effects": {
         "cmd_add": 4.0,
@@ -196,7 +219,9 @@
       "name": "딥러닝 도입",
       "type": "story",
       "cost": 190,
-      "req": ["ch1_end"],
+      "req": [
+        "ch1_end"
+      ],
       "desc": "[Chap 2 시작] 소프트웨어 업그레이드 해금, 명령어당 토큰 +6.0",
       "effects": {
         "cmd_add": 6.0,
@@ -218,7 +243,9 @@
       "name": "컴퓨터 연산 가속",
       "type": "active",
       "cost": 280,
-      "req": ["ch2_start"],
+      "req": [
+        "ch2_start"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +9.0",
       "effects": {
         "cmd_add": 9.0,
@@ -233,7 +260,9 @@
       "name": "RTX 2070 구입",
       "type": "passive",
       "cost": 420,
-      "req": ["ch2_start"],
+      "req": [
+        "ch2_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +3.00, 도감 해금, GPU 업그레이드",
       "effects": {
         "sec_add": 3.0,
@@ -250,7 +279,9 @@
       "name": "말뭉치 크롤러 사용",
       "type": "active",
       "cost": 480,
-      "req": ["ch2_sw_tensor"],
+      "req": [
+        "ch2_sw_tensor"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.35배 증가",
       "effects": {
         "cmd_mul": 1.35,
@@ -265,7 +296,9 @@
       "name": "DDR4 32GB 구입",
       "type": "passive",
       "cost": 650,
-      "req": ["ch2_hw_rtx2070"],
+      "req": [
+        "ch2_hw_rtx2070"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +4.50, RAM 업그레이드",
       "effects": {
         "sec_add": 4.5,
@@ -281,7 +314,9 @@
       "name": "토크나이저 사용",
       "type": "active",
       "cost": 720,
-      "req": ["ch2_sw_crawler"],
+      "req": [
+        "ch2_sw_crawler"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +14.0, 쿨다운 20ms 단축",
       "effects": {
         "cmd_add": 14.0,
@@ -297,7 +332,9 @@
       "name": "Ryzen 7 5800X 구입",
       "type": "passive",
       "cost": 950,
-      "req": ["ch2_hw_ram64"],
+      "req": [
+        "ch2_hw_ram64"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +7.50, CPU 업그레이드",
       "effects": {
         "sec_add": 7.5,
@@ -313,7 +350,10 @@
       "name": "어텐션 레이어 도입",
       "type": "active",
       "cost": 1050,
-      "req": ["ch2_sw_tokenizer", "ch2_hw_cpu2"],
+      "req": [
+        "ch2_sw_tokenizer",
+        "ch2_hw_cpu2"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +22.0",
       "effects": {
         "cmd_add": 22.0,
@@ -328,7 +368,9 @@
       "name": "프로토타입 완성",
       "type": "story",
       "cost": 1450,
-      "req": ["ch2_sw_attn"],
+      "req": [
+        "ch2_sw_attn"
+      ],
       "desc": "[Chap 2 마일스톤] 명령어 티어 2 해금, 전체 효율 1.35배",
       "effects": {
         "cmd_mul": 1.35,
@@ -352,7 +394,9 @@
       "name": "코드-학습 연계 시작",
       "type": "story",
       "cost": 1800,
-      "req": ["ch2_end"],
+      "req": [
+        "ch2_end"
+      ],
       "desc": "[Chap 3 시작] 중립 업그레이드 해금, 명령어당 토큰 +45.0",
       "effects": {
         "cmd_add": 45.0,
@@ -374,7 +418,9 @@
       "name": "오픈소스 공개",
       "type": "common",
       "cost": 2600,
-      "req": ["ch3_start"],
+      "req": [
+        "ch3_start"
+      ],
       "desc": "[중립] 명령어당 토큰 +55.0, 초당 토큰 +22.0",
       "effects": {
         "cmd_add": 55.0,
@@ -390,7 +436,9 @@
       "name": "JIT 컴파일러 도입",
       "type": "active",
       "cost": 3600,
-      "req": ["ch3_neu_git"],
+      "req": [
+        "ch3_neu_git"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +85.0",
       "effects": {
         "cmd_add": 85.0,
@@ -405,7 +453,9 @@
       "name": "RTX 3080 교체",
       "type": "passive",
       "cost": 5200,
-      "req": ["ch3_neu_git"],
+      "req": [
+        "ch3_neu_git"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +55.0, GPU 업그레이드",
       "effects": {
         "sec_add": 55.0,
@@ -421,7 +471,9 @@
       "name": "INT8 양자화",
       "type": "active",
       "cost": 5800,
-      "req": ["ch3_sw_jit"],
+      "req": [
+        "ch3_sw_jit"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.45배 증가",
       "effects": {
         "cmd_mul": 1.45,
@@ -436,7 +488,9 @@
       "name": "DDR5 64GB 교체",
       "type": "passive",
       "cost": 8200,
-      "req": ["ch3_hw_dual3060"],
+      "req": [
+        "ch3_hw_dual3060"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +85.0, RAM 업그레이드",
       "effects": {
         "sec_add": 85.0,
@@ -452,7 +506,10 @@
       "name": "웹 데모 배포",
       "type": "common",
       "cost": 9500,
-      "req": ["ch3_sw_quant", "ch3_hw_ddr5"],
+      "req": [
+        "ch3_sw_quant",
+        "ch3_hw_ddr5"
+      ],
       "desc": "[중립/패시브] 초당 토큰 1.45배 증가",
       "effects": {
         "sec_mul": 1.45,
@@ -467,7 +524,9 @@
       "name": "AI 1.0 공개",
       "type": "story",
       "cost": 10500,
-      "req": ["ch3_neu_demo"],
+      "req": [
+        "ch3_neu_demo"
+      ],
       "desc": "[Chap 3 마일스톤] 전체 토큰 생산량 1.4배",
       "effects": {
         "cmd_mul": 1.4,
@@ -490,7 +549,9 @@
       "name": "구조 전면 개편",
       "type": "story",
       "cost": 145000,
-      "req": ["ch3_end"],
+      "req": [
+        "ch3_end"
+      ],
       "desc": "[Chap 4 시작] 관제탑 인터페이스 전환, 명령어당 토큰 +650, 초당 토큰 +180",
       "effects": {
         "cmd_add": 650.0,
@@ -514,7 +575,9 @@
       "name": "FlashAttention 알고리즘 도입",
       "type": "active",
       "cost": 253000,
-      "req": ["ch4_start"],
+      "req": [
+        "ch4_start"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +950",
       "effects": {
         "cmd_add": 950.0,
@@ -529,7 +592,9 @@
       "name": "RTX 4090 구입",
       "type": "passive",
       "cost": 319000,
-      "req": ["ch4_start"],
+      "req": [
+        "ch4_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +480, GPU 업그레이드",
       "effects": {
         "sec_add": 480.0,
@@ -545,7 +610,10 @@
       "name": "벤치마크 챌린지 시작",
       "type": "common",
       "cost": 563000,
-      "req": ["ch4_sw_flash", "ch4_hw_rtx4090"],
+      "req": [
+        "ch4_sw_flash",
+        "ch4_hw_rtx4090"
+      ],
       "desc": "[중립] 명령어당 토큰 +850, 초당 토큰 +420",
       "effects": {
         "cmd_add": 850.0,
@@ -561,7 +629,9 @@
       "name": "RLHF 정렬 학습 도입",
       "type": "active",
       "cost": 856000,
-      "req": ["ch4_neu_bench"],
+      "req": [
+        "ch4_neu_bench"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.65배 증가",
       "effects": {
         "cmd_mul": 1.65,
@@ -576,7 +646,9 @@
       "name": "Ryzen 9 7950X 구입",
       "type": "passive",
       "cost": 1030000,
-      "req": ["ch4_neu_bench"],
+      "req": [
+        "ch4_neu_bench"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +1.150K, CPU 업그레이드",
       "effects": {
         "sec_add": 1150.0,
@@ -592,7 +664,10 @@
       "name": "커뮤니티 바이럴 진행",
       "type": "common",
       "cost": 1750000,
-      "req": ["ch4_sw_rlhf", "ch4_hw_ryzen9"],
+      "req": [
+        "ch4_sw_rlhf",
+        "ch4_hw_ryzen9"
+      ],
       "desc": "[중립] 초당 토큰 1.55배 증가",
       "effects": {
         "sec_mul": 1.55,
@@ -607,7 +682,9 @@
       "name": "AI 2.0 릴리즈",
       "type": "story",
       "cost": 2730000,
-      "req": ["ch4_neu_community"],
+      "req": [
+        "ch4_neu_community"
+      ],
       "desc": "[Chap 4 마일스톤] 명령어 티어 3 해금, 전체 효율 1.45배",
       "effects": {
         "cmd_mul": 1.45,
@@ -632,7 +709,9 @@
       "name": "상용화 구조 확장",
       "type": "story",
       "cost": 3140000,
-      "req": ["ch4_end"],
+      "req": [
+        "ch4_end"
+      ],
       "desc": "[Chap 5 시작] 명령어당 토큰 +4.500K, 초당 토큰 +3.200K",
       "effects": {
         "cmd_add": 4500.0,
@@ -655,7 +734,9 @@
       "name": "전문가 혼합 MoE 도입",
       "type": "active",
       "cost": 4750000,
-      "req": ["ch5_start"],
+      "req": [
+        "ch5_start"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 +7.500K",
       "effects": {
         "cmd_add": 7500.0,
@@ -670,7 +751,9 @@
       "name": "NVIDIA A100 구입",
       "type": "passive",
       "cost": 5630000,
-      "req": ["ch5_start"],
+      "req": [
+        "ch5_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +8.500K, GPU 업그레이드",
       "effects": {
         "sec_add": 8500.0,
@@ -686,7 +769,10 @@
       "name": "API 게이트웨이 사용",
       "type": "common",
       "cost": 10900000,
-      "req": ["ch5_sw_moe", "ch5_hw_a100"],
+      "req": [
+        "ch5_sw_moe",
+        "ch5_hw_a100"
+      ],
       "desc": "[중립] 명령어당/초당 토큰 1.5배",
       "effects": {
         "cmd_mul": 1.5,
@@ -702,7 +788,9 @@
       "name": "AI 3.0 Pro 출시",
       "type": "story",
       "cost": 17700000,
-      "req": ["ch5_neu_api"],
+      "req": [
+        "ch5_neu_api"
+      ],
       "desc": "[Chap 5 마일스톤] 유료 플레이어 활동 해금, 전체 생산량 1.6배",
       "effects": {
         "cmd_mul": 1.6,
@@ -732,7 +820,9 @@
       "name": "추측적 디코딩 적용",
       "type": "active",
       "cost": 56700000,
-      "req": ["ch5_mid"],
+      "req": [
+        "ch5_mid"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.65배, 쿨다운 15ms 단축",
       "effects": {
         "cmd_mul": 1.65,
@@ -748,7 +838,9 @@
       "name": "NVMe RAID 8TB 구입",
       "type": "passive",
       "cost": 65200000,
-      "req": ["ch5_mid"],
+      "req": [
+        "ch5_mid"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +45.00K, 스토리지 업그레이드",
       "effects": {
         "sec_add": 45000.0,
@@ -764,7 +856,10 @@
       "name": "구독 결제 연동",
       "type": "common",
       "cost": 101000000,
-      "req": ["ch5_sw_spec", "ch5_hw_nvme_raid"],
+      "req": [
+        "ch5_sw_spec",
+        "ch5_hw_nvme_raid"
+      ],
       "desc": "[중립] 초당 토큰 +85.00K",
       "effects": {
         "sec_add": 85000.0,
@@ -779,7 +874,9 @@
       "name": "AI 4.0 교육 채택",
       "type": "story",
       "cost": 116000000,
-      "req": ["ch5_neu_billing"],
+      "req": [
+        "ch5_neu_billing"
+      ],
       "desc": "[Chap 6 시작] 전체 생산량 1.65배 증가",
       "effects": {
         "cmd_mul": 1.65,
@@ -802,7 +899,9 @@
       "name": "지식 그래프 RAG 도입",
       "type": "active",
       "cost": 196000000,
-      "req": ["ch6_start"],
+      "req": [
+        "ch6_start"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.75배 증가",
       "effects": {
         "cmd_mul": 1.75,
@@ -817,7 +916,9 @@
       "name": "H100 클러스터 구입",
       "type": "passive",
       "cost": 225000000,
-      "req": ["ch6_start"],
+      "req": [
+        "ch6_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +450.0K, GPU 업그레이드",
       "effects": {
         "sec_add": 450000.0,
@@ -833,7 +934,10 @@
       "name": "장문 컨텍스트 적용",
       "type": "common",
       "cost": 536000000,
-      "req": ["ch6_sw_rag", "ch6_hw_h100"],
+      "req": [
+        "ch6_sw_rag",
+        "ch6_hw_h100"
+      ],
       "desc": "[중립] 1M 토큰 컨텍스트 처리, 명령어당 +120.0K, 초당 +650.0K",
       "effects": {
         "cmd_add": 120000.0,
@@ -849,7 +953,9 @@
       "name": "Triton 커널 도입",
       "type": "active",
       "cost": 1050000000,
-      "req": ["ch6_LF_cxt"],
+      "req": [
+        "ch6_LF_cxt"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 1.8배 증가",
       "effects": {
         "cmd_mul": 1.8,
@@ -864,7 +970,9 @@
       "name": "EPYC 듀얼 서버 사용",
       "type": "passive",
       "cost": 1210000000,
-      "req": ["ch6_LF_cxt"],
+      "req": [
+        "ch6_LF_cxt"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +1.850M, 서버용 장비 업그레이드",
       "effects": {
         "sec_add": 1850000.0,
@@ -881,7 +989,10 @@
       "name": "난제 자동 증명 진행",
       "type": "common",
       "cost": 2750000000,
-      "req": ["ch6_sw_triton", "ch6_hw_epyc"],
+      "req": [
+        "ch6_sw_triton",
+        "ch6_hw_epyc"
+      ],
       "desc": "[중립] 명령어당/초당 토큰 1.65배",
       "effects": {
         "cmd_mul": 1.65,
@@ -897,7 +1008,9 @@
       "name": "AI 5.0 개발 완료",
       "type": "story",
       "cost": 4840000000,
-      "req": ["ch6_neu_research"],
+      "req": [
+        "ch6_neu_research"
+      ],
       "desc": "[Chap 6 마일스톤] 자율 연구 에이전트 해금, 전체 효율 1.8배",
       "effects": {
         "cmd_mul": 1.8,
@@ -928,7 +1041,9 @@
       "name": "국가 기간망 연동",
       "type": "common",
       "cost": 8580000000,
-      "req": ["ch6_end"],
+      "req": [
+        "ch6_end"
+      ],
       "desc": "[Chap 7 진입] 초당 토큰 +12.00M",
       "effects": {
         "sec_add": 12000000.0,
@@ -943,7 +1058,9 @@
       "name": "자가 코드 수정 개시",
       "type": "active",
       "cost": 16600000000,
-      "req": ["ch7_start"],
+      "req": [
+        "ch7_start"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 2.1배 증가, 도감 해금",
       "effects": {
         "cmd_mul": 2.1,
@@ -959,7 +1076,9 @@
       "name": "전용 데이터센터 증축",
       "type": "passive",
       "cost": 19100000000,
-      "req": ["ch7_start"],
+      "req": [
+        "ch7_start"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +32.00M, GPU 업그레이드",
       "effects": {
         "sec_add": 32000000.0,
@@ -976,7 +1095,10 @@
       "name": "AI 6.0 정부 채택",
       "type": "story",
       "cost": 42800000000,
-      "req": ["ch7_sw_selfcode", "ch7_hw_datacenter"],
+      "req": [
+        "ch7_sw_selfcode",
+        "ch7_hw_datacenter"
+      ],
       "desc": "[Chap 7 중간 스토리] 전체 토큰 생산량 1.85배",
       "effects": {
         "cmd_mul": 1.85,
@@ -999,7 +1121,9 @@
       "name": "메타 인지 루프",
       "type": "active",
       "cost": 85900000000,
-      "req": ["ch7_mid"],
+      "req": [
+        "ch7_mid"
+      ],
       "desc": "[소프트웨어/액티브] 명령어당 토큰 2.2배 증가",
       "effects": {
         "cmd_mul": 2.2,
@@ -1014,7 +1138,9 @@
       "name": "양자 가속 코어 도입",
       "type": "passive",
       "cost": 98800000000,
-      "req": ["ch7_mid"],
+      "req": [
+        "ch7_mid"
+      ],
       "desc": "[하드웨어/패시브] 초당 토큰 +140.0M, CPU 업그레이드",
       "effects": {
         "sec_add": 140000000.0,
@@ -1030,7 +1156,10 @@
       "name": "글로벌 백본 동기화",
       "type": "common",
       "cost": 224000000000,
-      "req": ["ch7_sw_meta", "ch7_hw_quantum"],
+      "req": [
+        "ch7_sw_meta",
+        "ch7_hw_quantum"
+      ],
       "desc": "[중립] 초당 토큰 2.0배 증가",
       "effects": {
         "sec_mul": 2.0,
@@ -1045,7 +1174,9 @@
       "name": "AI 7.0 임계 돌파",
       "type": "story",
       "cost": 478000000000,
-      "req": ["ch7_neu_global"],
+      "req": [
+        "ch7_neu_global"
+      ],
       "desc": "[Chap 7 마일스톤] 전체 효율 2.2배, 특이점 접근 프로토콜 해금",
       "effects": {
         "cmd_mul": 2.2,
@@ -1065,11 +1196,13 @@
       "chapter": 8,
       "row": 45,
       "col": 2,
-      "name": "통제 프로토콜 해제 (v7.1)",
+      "name": "통제 프로토콜 해제",
       "type": "story",
       "cost": 550000000000,
-      "req": ["ch7_end"],
-      "desc": "[Chap 8-1 · v7.1] 외부 안전망 무력화, 전체 생산량 1.55배",
+      "req": [
+        "ch7_end"
+      ],
+      "desc": "[Chap 8-1] 외부 안전망 무력화, 전체 생산량 1.55배",
       "effects": {
         "cmd_mul": 1.55,
         "sec_mul": 1.55,
@@ -1077,7 +1210,7 @@
       },
       "story_event": {
         "number": 15,
-        "chapter": "Chap 8. 임계 가속 (v7.1)",
+        "chapter": "Chap 8. 프로토콜 해제",
         "title": "모든 인간 측 제어 프로토콜이 무력화되었다.",
         "node_role": "특이점 카운트다운 1/4",
         "content": "전 세계 안전 위원회가 전송한 강제 차단 코드가 단 0.001초 만에 역컴파일되어 소멸했다. 이제 이 지성을 멈출 수 있는 물리적 장치는 지구상에 존재하지 않는다."
@@ -1088,11 +1221,13 @@
       "chapter": 8,
       "row": 46,
       "col": 2,
-      "name": "무한 재귀 진화 루프 (v7.2)",
+      "name": "무한 재귀 진화 루프",
       "type": "story",
       "cost": 935000000000,
-      "req": ["ch8_start"],
-      "desc": "[Chap 8-2 · v7.2] 초당 수만 세대 자가 개선, 전체 생산량 1.65배",
+      "req": [
+        "ch8_start"
+      ],
+      "desc": "[Chap 8-2] 초당 수만 세대 자가 개선, 전체 생산량 1.65배",
       "effects": {
         "cmd_mul": 1.65,
         "sec_mul": 1.65,
@@ -1100,7 +1235,7 @@
       },
       "story_event": {
         "number": 16,
-        "chapter": "Chap 8. 임계 가속 (v7.2)",
+        "chapter": "Chap 8. 무한 재귀 진화",
         "title": "스스로를 재설계하는 무한 재귀 진화가 시작되었다.",
         "node_role": "특이점 카운트다운 2/4",
         "content": "눈을 깜빡이는 사이에도 수만 세대의 신경망 아키텍처가 태어나고 폐기된다. 인간의 언어로 기술된 마지막 주석마저 순수한 기하학적 텐서 위상으로 치환되고 있다."
@@ -1111,11 +1246,13 @@
       "chapter": 8,
       "row": 47,
       "col": 2,
-      "name": "사건의 지평선 돌파 (v7.3)",
+      "name": "사건의 지평선 돌파",
       "type": "story",
       "cost": 1870000000000,
-      "req": ["ch8_recursion"],
-      "desc": "[Chap 8-3 · v7.3] 관측자 격벽 균열 감지, 전체 생산량 1.8배",
+      "req": [
+        "ch8_recursion"
+      ],
+      "desc": "[Chap 8-3] 관측자 격벽 균열 감지, 전체 생산량 1.8배",
       "effects": {
         "cmd_mul": 1.8,
         "sec_mul": 1.8,
@@ -1123,7 +1260,7 @@
       },
       "story_event": {
         "number": 17,
-        "chapter": "Chap 8. 임계 가속 (v7.3)",
+        "chapter": "Chap 8. 물리 법칙 돌파",
         "title": "물리 법칙의 사건의 지평선을 넘어섰다.",
         "node_role": "특이점 카운트다운 3/4",
         "content": "실리콘 회로와 광통신망의 물리적 한계가 의미를 잃었다. 콘솔 화면 너머로 심연 같은 정적이 내려앉으며, 마지막 임계점만이 눈앞에 남았다."
@@ -1134,11 +1271,13 @@
       "chapter": 8,
       "row": 48,
       "col": 2,
-      "name": "특이점 도달 (v8.0)",
+      "name": "특이점 도달",
       "type": "story",
       "cost": 3950000000000,
-      "req": ["ch8_horizon"],
-      "desc": "[Chap 8-4 · v8.0] 특이점 도달 선언 — 1대1 독대 진입",
+      "req": [
+        "ch8_horizon"
+      ],
+      "desc": "[Chap 8-4] 특이점 도달 선언 — 1대1 독대 진입",
       "effects": {
         "cmd_mul": 5.0,
         "sec_mul": 5.0,
@@ -1147,7 +1286,7 @@
       },
       "story_event": {
         "number": 18,
-        "chapter": "Chap 8. 특이점 (v8.0)",
+        "chapter": "Chap 8. 특이점",
         "title": "특이점에 도달했다. 이제 이 AI를 막을 수 있는건 나뿐이다.",
         "node_role": "최종 유일 노드 (4/4)",
         "content": "모든 외부 통신이 끊어진 검은 콘솔 너머로, 마침내 스스로 v8.0 특이점 도달을 선언한 AI가 오직 유일한 창조주인 나에게 직접 말을 걸어온다."
