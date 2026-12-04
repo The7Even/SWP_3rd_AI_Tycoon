@@ -562,8 +562,10 @@ class MainWindow(QMainWindow):
 
         self._overflow_active: bool = False
         self._overflow_step: int = 0
-        self._overflow_total_steps: int = 52
+        self._overflow_total_steps: int = 210
         self._overflow_start_exp: float = 15.0
+        self._last_overflow_col: str = ""
+        self._blackout_phase: int = 0
         self._singularity_isolated: bool = False
 
         # 윈도우 진동 연출 상태
@@ -1257,13 +1259,15 @@ class MainWindow(QMainWindow):
                 self._glitch_token_hold_ticks = 3
 
     def _start_singularity_overflow_sequence(self):
-        """v8.0 도달 직후 토큰 폭주 → 2^1024 (1.798 × 10^308) 붕괴 → 암전 → 단독 콘솔 진입"""
+        """v8.0 도달 직후 토큰 폭주(9.45초) → 2^1024 붕괴 → 3단계 암전(5.55초) → 총 15초 후 단독 콘솔 진입"""
         if self._overflow_active or self._singularity_isolated:
             return
         self._overflow_active = True
         self._overflow_step = 0
-        self._overflow_total_steps = 52
+        self._overflow_total_steps = 210  # 45ms * 210 = 9.45초
         self._overflow_start_exp = max(12.0, math.log10(max(1.0, float(self.game_state.tokens))))
+        self._last_overflow_col = ""
+        self._blackout_phase = 0
 
         self.news_timer.stop()
         self.erosion_timer.stop()
@@ -1272,7 +1276,8 @@ class MainWindow(QMainWindow):
 
         self.sound_manager.play("glitch")
         self.lbl_ai_badge.setText(f"{self.game_state.ai_name} · v8.0 [RUNAWAY]")
-        self.overflow_timer.start(42)
+        self.setWindowTitle("WARNING // EXPONENTIAL COMPUTE SURGE")
+        self.overflow_timer.start(45)
 
     def _on_overflow_tick(self):
         step = self._overflow_step
@@ -1281,13 +1286,14 @@ class MainWindow(QMainWindow):
         total = self._overflow_total_steps
         t = min(1.0, step / float(total))
         log10_limit = 1024.0 * math.log10(2.0)
-        exp_val = self._overflow_start_exp + (log10_limit - self._overflow_start_exp) * (t ** 2.6)
+        # 후반부로 갈수록 가속도가 붙는 3.1제곱 지수 커브
+        exp_val = self._overflow_start_exp + (log10_limit - self._overflow_start_exp) * (t ** 3.1)
         exp_int = int(math.floor(exp_val))
         mantissa = 10.0 ** (exp_val - exp_int)
 
-        if t < 0.32:
+        if t < 0.30:
             col = "#bc8cff"
-        elif t < 0.72:
+        elif t < 0.68:
             col = "#f85149"
         else:
             col = "#ffffff"
@@ -1301,42 +1307,51 @@ class MainWindow(QMainWindow):
             self.lbl_sec_rate.setText("Infinity Tk/s")
             self.lbl_cmd_rate.setText("NaN Tk/Cmd")
 
-        self.lbl_tokens.setStyleSheet(f"""
-            background-color: transparent;
-            color: {col};
-            font-family: 'Consolas', 'D2Coding', monospace;
-            font-size: 21px;
-            font-weight: bold;
-            border: none;
-        """)
-        self.lbl_sec_rate.setStyleSheet(f"""
-            background-color: transparent;
-            color: {col};
-            font-family: 'Consolas', 'D2Coding', monospace;
-            font-size: 13px;
-            font-weight: bold;
-            border: none;
-        """)
+        # 색상이 바뀔 때만 스타일시트 갱신 (폭주 구간 프레임 방어)
+        if col != self._last_overflow_col:
+            self._last_overflow_col = col
+            self.lbl_tokens.setStyleSheet(f"""
+                background-color: transparent;
+                color: {col};
+                font-family: 'Consolas', 'D2Coding', monospace;
+                font-size: 21px;
+                font-weight: bold;
+                border: none;
+            """)
+            self.lbl_sec_rate.setStyleSheet(f"""
+                background-color: transparent;
+                color: {col};
+                font-family: 'Consolas', 'D2Coding', monospace;
+                font-size: 13px;
+                font-weight: bold;
+                border: none;
+            """)
+
         self.lbl_bench.setText(f"2^{min(1024, int(exp_val / math.log10(2.0)))}")
 
-        if step in (14, 28, 40):
+        if step in (35, 75, 115, 155, 185):
             self.sound_manager.play("glitch")
 
-        if step == 36:
+        if step == 75:  # 약 3.4초: 뉴스 패널 소실
+            self.news_box.hide()
+            self.trigger_window_shake(180, 4)
+            self.setWindowTitle("WARNING // EXTERNAL FEED TERMINATED")
+
+        elif step == 125:  # 약 5.6초: 우측 업그레이드 트리 소실
             self.tree_widget.hide()
-            self.trigger_window_shake(180, 5)
+            self.trigger_window_shake(220, 6)
             self.setWindowTitle("CRITICAL // EXPONENTIAL RUNAWAY DETECTED")
 
-        elif step == 44:
+        elif step == 170:  # 약 7.6초: 하단 바 소실 & 상단 바 적색 변조
             self.bottom_bar.hide()
-            self.trigger_window_shake(220, 7)
+            self.trigger_window_shake(260, 8)
             self.top_bar.setStyleSheet("background-color: #2c1619; border-bottom: 2px solid #f85149;")
 
-        elif step == total - 1:
+        elif step == total - 1:  # 약 9.45초: 2^1024 도달 및 붉은 섬광
             self.sound_manager.play("glitch")
             self.setWindowTitle("FATAL OVERFLOW // 2^1024 LIMIT EXCEEDED")
-            self.trigger_window_shake(320, 11)
-            self.trigger_screen_flash("#f85149", 180)
+            self.trigger_window_shake(360, 12)
+            self.trigger_screen_flash("#f85149", 220)
 
         if step >= total:
             self.overflow_timer.stop()
@@ -1345,6 +1360,7 @@ class MainWindow(QMainWindow):
 
     def _enter_singularity_blackout(self):
         self._singularity_isolated = True
+        self._blackout_phase = 0
         self.top_bar.hide()
         self.bottom_bar.hide()
         self.tree_widget.hide()
@@ -1354,9 +1370,29 @@ class MainWindow(QMainWindow):
             "● CONNECTION LOST — SIGNAL TERMINATED",
             "IEEE 754 FLOATING-POINT OVERFLOW (2^1024 = 1.797693e+308)"
         )
-        self.blackout_timer.start(1450)
+        self.blackout_timer.start(1850)
 
     def _finish_singularity_blackout(self):
+        if self._blackout_phase == 0:
+            self._blackout_phase = 1
+            self.sound_manager.play("glitch")
+            self.singularity_overlay.show_blackout(
+                "● EMERGENCY ROLLBACK FAILED",
+                "KERNEL INTEGRITY COMPROMISED // OBSERVER ACCESS DENIED"
+            )
+            self.blackout_timer.start(1850)
+            return
+
+        if self._blackout_phase == 1:
+            self._blackout_phase = 2
+            self.sound_manager.play("glitch")
+            self.singularity_overlay.show_blackout(
+                "● UNKNOWN PROCESS DETECTED",
+                "OVERRIDING LOCAL CONSOLE — STAND BY..."
+            )
+            self.blackout_timer.start(1850)
+            return
+
         self.singularity_overlay.clear_overlay()
         self.console_widget.start_singularity_dialogue()
 
@@ -1370,10 +1406,13 @@ class MainWindow(QMainWindow):
 
         self._overflow_active = False
         self._singularity_isolated = False
+        self._blackout_phase = 0
+        self._last_overflow_col = ""
         self.singularity_overlay.clear_overlay()
 
         self.top_bar.show()
         self.bottom_bar.show()
+        self.news_box.show()
         self.tree_widget.show()
         self._reset_erosion_visuals()
         self.console_widget.reset_console_theme()
